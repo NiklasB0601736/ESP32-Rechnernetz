@@ -163,6 +163,7 @@
                     <span class="text-slate-400 font-bold"><i class="fa-solid fa-layer-group text-cyan-400 mr-1"></i>Stufe:</span>
                     <select id="operation-stage" onchange="changeOperationStage(this.value)" class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-cyan-300 focus:outline-none focus:border-cyan-500 cursor-pointer">
                         <option value="v1_strict">Version 1: Zwei feste Topologien (≤ N)</option>
+                        <option value="rssi_neighbors">RSSI-Netz: 1 bis N direkte Nachbarn (lokal)</option>
                         <option value="v2_optimize">Experiment: Heuristik + Dijkstra (lokal)</option>
                     </select>
                 </div>
@@ -185,7 +186,7 @@
                 
                 <div class="flex flex-wrap items-center gap-3">
                     <!-- Nachbargrenze N -->
-                    <div class="flex items-center gap-1.5 bg-slate-950/70 px-2 py-1 rounded-lg border border-slate-800" title="Obergrenze N: Jeder Knoten darf höchstens N aktive direkte Nachbarn haben">
+                    <div class="flex items-center gap-1.5 bg-slate-950/70 px-2 py-1 rounded-lg border border-slate-800" title="N zählt direkte aktive Partner, keine Kettenlänge. RSSI-Modus: mindestens ein Partner, soweit unter den Grenzen möglich.">
                         <span class="text-slate-400">Max. Nachbarn (N):</span>
                         <input type="number" id="max-partners-n" min="1" max="9" value="4" class="w-11 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-center text-amber-400 font-bold focus:outline-none focus:border-amber-500">
                     </div>
@@ -550,6 +551,7 @@
 
     </div>
 
+    <script src="rssi_neighbors.js"></script>
     <script src="app.js"></script>
 
 </body>

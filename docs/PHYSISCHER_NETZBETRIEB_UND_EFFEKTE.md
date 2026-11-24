@@ -29,6 +29,7 @@ Die Effekte sind mögliche Beobachtungen und Prüfziele; ihr Auftreten hängt vo
 | **Versteckte bzw. unnötig wartende Sender** | Versteckte Sender hören einander nicht, erreichen aber denselben Empfänger und können dort kollidieren. Andere Sender warten möglicherweise, obwohl ihre Übertragung andernorts möglich wäre. | Lastabhängige Verluste oder geringe Parallelität trotz brauchbarer Einzelverbindungen; im kompakten Aufbau eventuell nicht gezielt herstellbar. |
 | **Warteschlangen und Überlast** | Erzeugte oder weitergeleitete Pakete treffen schneller ein, als Funk, CPU oder serielle Schnittstelle sie abarbeiten. | Höhere RTT und deren Streuung, gefüllte Puffer, Paketabwürfe und verspätete Berichte. |
 | **Engpass an Relais und Master** | Ein Zwischenknoten bündelt Verkehr mehrerer Quellen; zusätzliche Hops belegen denselben Kanal erneut. Der Master bündelt die Berichte und die serielle Ausgabe. | Entfernte Knoten reagieren stärker auf Last; ein gemeinsames Relais begrenzt mehrere Pfade. |
+| **Gute Verbindung führt zur Lastkonzentration** | Viele Knoten bevorzugen denselben Partner wegen seines guten RSSI. Seine begrenzte Weiterleitungskapazität wird dadurch überlastet, obwohl die Funkverbindungen zuverlässig bleiben. | Gute Empfangspegel bei zugleich wachsenden Warteschlangen und Abwürfen. Eine Verlagerung auf weniger belastete Partner kann den Gesamtdurchsatz erhöhen; siehe Testfall 5.1. |
 | **Netzpartition und indirekte Ausfälle** | Ein Relais oder eine Brückenverbindung fällt aus und trennt eine ganze Teilgruppe vom Master. | Mehrere Berichte fehlen gleichzeitig, obwohl die entfernten Knoten noch laufen und lokal kommunizieren können. |
 | **Wiederkehr und Anlaufverkehr** | Nach Bewegung, Funkpause oder Neustart werden Nachbarschaften und Wege erneut aufgebaut. | Verzögerte Rückkehr aktueller Berichte und vorübergehend zusätzliche Prüf-, Bestätigungs- und Wiederholungspakete. |
 | **Veraltetes Netzabbild** | Berichte fehlen oder erreichen das Backend verspätet. Der tatsächliche Zustand ändert sich schneller als der zentrale Regelkreis. | Solltopologie und beobachtete Topologie weichen ab; alte Messwerte beschreiben die aktuelle Lage nicht mehr. |
@@ -76,6 +77,43 @@ Zunächst jede Einflussgröße einzeln untersuchen; anschließend einen kombinie
 
 Vor jeder Einzelphase den Referenzzustand wiederherstellen. Ein zweiter Lauf mit gleichem Plan zeigt die Streuung des realen Aufbaus; identische Funkergebnisse sind auch bei gleichem Seed nicht zu erwarten.
 
+### 5.1 Testfall: Guter Verbindungspartner wird zum Flaschenhals
+
+**Ziel:** Verkehr von einem stark nachgefragten Relais auf andere Knoten verlagern, sodass insgesamt mehr eindeutige Nutzdaten am Ziel ankommen. Die Qualität einzelner Links darf dabei etwas geringer sein, solange die Verbindungen ausreichend zuverlässig sind. Der stärkste RSSI allein ist kein ausreichendes Optimierungsziel.
+
+**Beispielaufbau:** Vier Quellen A–D senden zum Master M. Relais R besitzt besonders gute Verbindungen und wird zunächst von allen Quellen als direkter Partner genutzt. Relais S hat zu C und D ebenfalls brauchbare, aber schwächere Verbindungen und zunächst freie Kapazität. R und S erreichen M. Für diesen Test wird **N = 5** gewählt: R benötigt anfangs vier Quellen plus M als direkte Partner. Das Beispiel ist ein eigener Testaufbau und ersetzt nicht die bisherigen Fünf-Knoten-Topologien.
+
+| Zustand | Aktive Kanten | Datenwege zum Master |
+|---|---|---|
+| Konzentration auf R | A–R, B–R, C–R, D–R, R–M, S–M | A–D jeweils über R → M; S trägt keinen Nutzlaststrom. |
+| Lastverteilung | A–R, B–R, C–S, D–S, R–M, S–M | A und B über R → M; C und D über S → M. |
+
+Beide Zustände halten N ein. Werden die alternativen Kanten bereits als Partner freigegeben, reicht eine Routenänderung. Im gezeigten Beispiel müssen C–S und D–S zunächst mit einem kontrollierten Topologiewechsel aktiviert werden. Ein Partnerwechsel und die Wahl eines neuen nächsten Hops sind getrennte Vorgänge.
+
+1. **Vorbereiten:** Beide Wege bei geringer Last vermessen. Sicherstellen, dass S tatsächlich nutzbar ist und M einschließlich Backend-Anbindung Reserven für die aggregierte Last hat. Positionen, Leistungen, Paketgrößen und Quellenraten festhalten.
+2. **Flaschenhals erzeugen:** Alle Quellen über R senden lassen und die angebotene Last steigern, bis R nachweisbar seine Weiterleitungskapazität erreicht. RSSI und Zustellqualität der Einzelverbindungen sollen dabei weiterhin brauchbar bleiben. Pufferfüllstand, weitergeleitete Bytes, Abwürfe und RTT erfassen. Falls nötig kann eine ausdrücklich als künstlich gekennzeichnete Weiterleitungsbegrenzung an R einen kontrollierten Engpass erzeugen.
+3. **Vergleichsmessung:** Bei unveränderter angebotener Last den konzentrierten Zustand über ein festes Fenster messen. Zeigen bereits Funkkanal oder Master den dominierenden Engpass, muss der Aufbau angepasst werden, bevor der Relaisfall bewertet wird.
+4. **Umrouten:** Zunächst den Strom von C, danach bei Bedarf den von D auf S verlagern. In Version 1 erfolgt dies über vorbereitete Konfigurationen; die automatische Auswertung von Lastmeldungen und Auswahl der Umleitung ist ein späterer Ausbau. Eine Mindesthaltezeit und eine Verbesserungsschwelle sollen ständiges Hin- und Herwechseln verhindern.
+5. **Erneut messen:** Nach einer getrennt ausgewerteten Umschalt-/Einschwingphase mit denselben Quellenraten und derselben Fensterdauer messen. Referenz und Lastverteilung wiederholen, um die Streuung zu erkennen. Die Laufzeit der Umstellung und dabei verlorene Daten zusätzlich ausweisen.
+
+**Erfolgskriterium:** Der aggregierte Goodput ist nach der Umleitung höher als davor, mit einer vorab festgelegten Verbesserungsschwelle oberhalb der beobachteten Messstreuung. Für jedes Fenster gilt: **Gesamtgoodput = 8 × Summe der am Master eindeutig empfangenen Nutzdatenbytes aller Quellen / Fensterdauer in Sekunden**. Wiederholungen, Header und Steuerverkehr zählen nicht als zusätzliche Nutzdaten. Zusätzlich Goodput pro Quelle, Zustellquote, RTT und Abwürfe vergleichen, damit eine Gesamtverbesserung nicht die Verdrängung einzelner Quellen verdeckt. Wird auch die Weitergabe zum Backend geprüft, dessen empfangenen Goodput separat ausweisen.
+
+**Grenze und Gegenprobe:** Zwei Relais auf demselben Funkkanal schaffen keine doppelte Funkkapazität. Die Umleitung hilft nur, wenn sie den maßgeblichen Engpass tatsächlich entlastet und nicht einen ebenso großen neuen erzeugt. Als Gegenprobe denselben Ablauf bei bereits ausgelastetem gemeinsamen Kanal oder ausgelastetem S durchführen; hier darf die Auswertung keinen garantierten Durchsatzgewinn behaupten. Ohne belastbare Goodput-Messung kann der Test vorbereitet, aber noch nicht als bestanden gewertet werden.
+
+### 5.2 Mehr Übertragungskapazität für den Master
+
+**Festgelegtes Ziel:** Der Master soll mehr nutzbare Bandbreite als ein gewöhnliches Relais erhalten und im obigen Test die Summe der Datenströme aufnehmen können. Mit Bandbreite ist hier die nutzbare Übertragungskapazität in bit/s gemeint. Ein konkreter Faktor oder eine bestimmte Funkkanalbreite in MHz ist noch nicht festgelegt.
+
+| Bereich | Vorschlag zur Umsetzung und Prüfung |
+|---|---|
+| **Software-Simulation** | Master-Verarbeitung, Empfangspuffer und Backend-Ausgabe mit eigener, höherer Servicekapazität modellieren. Die Reserve passend zur aggregierten Versuchslast einschließlich Protokollverkehr wählen. Linkraten und gemeinsam genutzte Kanalkapazität separat modellieren: Ein schneller Master erzeugt keine zusätzliche freie Sendezeit für seine Nachbarn. |
+| **Funk im physischen Aufbau** | Für die letzten Hops zum Master höhere unterstützte Datenraten bei ausreichend guten Verbindungen prüfen. Dafür müssen auch die sendenden Relais die passende Rate verwenden; eine schnellere Empfangskonfiguration allein genügt nicht. Bei ESP-NOW ist eine Ratenkonfiguration je Peer vorgesehen, siehe [Espressif: ESP-NOW Rate](https://docs.espressif.com/projects/esp-idf/en/v6.0.1/esp32/api-reference/network/esp_now.html#config-esp-now-rate). Der tatsächlich erzielbare Goodput ist zu messen. |
+| **Zusätzlicher Funkzugang bei Bedarf** | Falls ein gemeinsamer Funkzugang nicht ausreicht, mehrere getrennte Funkmodule/Gateways an einen logischen Master prüfen. Für parallele Kanäle braucht es passende Funkhardware und Zuordnung der Relais. Zwei Softwareinterfaces eines einzelnen ESP32 sind keine zwei unabhängigen Kanäle; im AP-/Stationsbetrieb teilen sie den Heimatkanal, siehe [Espressif: Home Channel](https://docs.espressif.com/projects/esp-idf/en/v6.0.1/esp32/api-guides/wifi-driver/overview.html#home-channel). Dies wäre eine gesonderte Hardwareausbaustufe. |
+| **Verarbeitung und Backend-Anbindung** | Masteraufgaben ohne lange blockierende Verarbeitung ausführen, begrenzte Puffer und Abwurfzähler vorsehen. Die serielle Verbindung mit ausreichender realer Nutzdatenrate einschließlich JSON-Overhead dimensionieren; eine schnellere Baudrate erhöht ausschließlich diese Strecke. Reicht sie nicht, eine alternative Backend-Anbindung gesondert planen. |
+| **Nachweis der Reserve** | R und S gleichzeitig mit der erwarteten aggregierten Last zum Master senden lassen. Empfangsverluste, Masterpuffer, Verarbeitung und Backend-Ausgabe gemeinsam beobachten. Nur wenn dieser Pfad die Last dauerhaft ohne wachsenden Rückstau abführt, eignet sich der Aufbau zur isolierten Untersuchung des Relaisengpasses. |
+
+Die Masterkapazität bleibt zwischen Referenz und Lastverteilung unverändert. Ein höherer Gesamtgoodput soll durch die Umleitung entstehen; zusätzliche Masterkapazität wird vorher bereitgestellt und separat nachgewiesen. Höhere Sendeleistung oder eine größere Nachbargrenze allein erhöhen die verfügbare Übertragungskapazität nicht automatisch.
+
 ## 6. Was für die Auswertung erfasst werden sollte
 
 - **Versuchsbedingungen:** Hardware-/Firmwarestand, Kanal, Start- und Rückfalltopologie, N, Position bzw. Bewegungsphase, konfigurierte Sendeleistung, Lastprofil, Seed und geplante sowie tatsächlich ausgeführte Ereignisse.
@@ -84,4 +122,4 @@ Vor jeder Einzelphase den Referenzzustand wiederherstellen. Ein zweiter Lauf mit
 
 Fehlende Berichte bedeuten zunächst **unbekannten bzw. veralteten Zustand**. Der Master kann daraus allein nicht sicher zwischen ausgeschaltetem Knoten, Funkstörung, unterbrochenem Relaispfad und Überlast unterscheiden. Lokale Aufzeichnungen helfen bei der späteren Ursachenklärung. Ohne Uhrensynchronisation dürfen Zeitstempel verschiedener ESP32 nicht direkt voneinander abgezogen werden.
 
-Gemäß Netzkonzept bleiben **Durchsatz und BER in Version 1 nicht verfügbare Platzhalter**. Lastzähler sind bereits zur Versuchsdiagnose sinnvoll; eine spätere Goodput-Messung braucht einen definierten Empfänger und Zeitraum. Paketverluste dürfen nicht als BER ausgegeben werden.
+Gemäß Netzkonzept bleiben **Durchsatz und BER in der bisherigen Version 1 nicht verfügbare Platzhalter**. Für den ergänzten Lastverteilungstest ist eine Goodput-Messung mit definiertem Empfänger, Zeitfenster und Duplikaterkennung als zusätzliche Testfunktion erforderlich; aus Lastvorgaben oder RSSI wird kein gemessener Durchsatz abgeleitet. Die automatische lastabhängige Umleitung und die Masterkapazitätsmodellierung sind ebenfalls noch umzusetzen. Paketverluste dürfen nicht als BER ausgegeben werden.

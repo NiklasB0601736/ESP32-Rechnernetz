@@ -71,6 +71,7 @@ let activePopoverEdge = null;
 // Berechnete Netzdaten
 let computedEdges = [];
 let nodeResults = {};
+let rssiSelection = null;
 
 let globalChart, chartSelectedLatency, chartSelectedRssi, chartSelectedDelivery;
 let simulationTimeMs = 0;
@@ -179,7 +180,7 @@ function advanceSimulation(elapsedMs) {
         nextMeasurementMs = simulationTimeMs + 1000;
         runMeasurementAndDijkstraRound({record: true});
     }
-    if (currentPreset !== 'std_net_1' && !pendingConfiguration) {
+    if (operationStage !== 'rssi_neighbors' && currentPreset !== 'std_net_1' && !pendingConfiguration) {
         const allReachable = Object.values(nodeResults).every(result => result.reachable);
         if (allReachable) disconnectedSinceMs = null;
         else if (disconnectedSinceMs === null) disconnectedSinceMs = simulationTimeMs;
@@ -196,11 +197,13 @@ function advanceSimulation(elapsedMs) {
 
 function syncStageControls() {
     const strict = operationStage === 'v1_strict';
+    const automatic = operationStage === 'rssi_neighbors';
     document.getElementById('dijkstra-criterion').disabled = strict;
-    document.getElementById('mode-connect').disabled = strict;
+    document.getElementById('topology-preset').disabled = automatic;
+    document.getElementById('mode-connect').disabled = strict || automatic;
     document.querySelector('#topology-preset option[value="custom"]').disabled = strict;
-    document.getElementById('add-link-bar').hidden = strict;
-    if (strict) setDragMode('move');
+    document.getElementById('add-link-bar').hidden = strict || automatic;
+    if (strict || automatic) setDragMode('move');
 }
 
 
@@ -266,6 +269,10 @@ function fallbackAllToStartConfig(reasonText = 'Simulation: statischer Rückfall
 }
 
 function applyTopologyPreset(preset, customLinks = null) {
+    if (operationStage === 'rssi_neighbors') {
+        statusMessage('RSSI-Modus: Partner werden automatisch aus den hörbaren Kandidaten gewählt.', true);
+        return false;
+    }
     if (!['std_net_1', 'std_net_2', 'custom'].includes(preset)) return false;
     if (pendingConfiguration) {
         document.getElementById('topology-preset').value = pendingConfiguration.preset;
@@ -319,18 +326,38 @@ function applyTopologyPreset(preset, customLinks = null) {
 }
 
 function changeOperationStage(stage) {
-    if (!['v1_strict', 'v2_optimize'].includes(stage)) return;
+    if (!['v1_strict', 'v2_optimize', 'rssi_neighbors'].includes(stage)) return;
     if (pendingConfiguration) {
         document.getElementById('operation-stage').value = operationStage;
         statusMessage('Stufenwechsel erst nach Abschluss des Topologiewechsels möglich.', true);
         return;
     }
+    if (stage !== 'rssi_neighbors' && (!topologyFits(targetSollLinks) || !topologyFits(standardNet1Links))) {
+        document.getElementById('operation-stage').value = operationStage;
+        statusMessage('Stufenwechsel nicht möglich: N reicht für die festen Test- und Rückfalltopologien nicht aus.', true);
+        return;
+    }
     operationStage = stage;
+    disconnectedSinceMs = null;
     if (stage === 'v1_strict' && currentPreset === 'custom') fallbackAllToStartConfig('Simulation: Rückkehr zu Version 1 und Starttopologie.');
     syncStageControls();
     runMeasurementAndDijkstraRound();
     updateUI();
-    statusMessage(stage === 'v1_strict' ? 'Version 1: feste Topologien und vorgegebene Modellpfade.' : 'Experiment: lokale Heuristik und Dijkstra-Vorschau; ersetzt keinen Backend-Optimierer.');
+    if (stage === 'rssi_neighbors') {
+        updateConfigBanner('RSSI-Netz (lokales Modell)', 'cyan', 'Automatische Partnerwahl; keine verteilte Konfigurationsaktivierung.', false);
+        updateRssiSelectionStatus();
+    } else {
+        updateConfigBanner(configVersion, 'emerald', 'Feste Testkonfiguration bzw. lokale Experimentvorschau.', currentPreset !== 'std_net_1');
+        statusMessage(stage === 'v1_strict' ? 'Version 1: feste Topologien und vorgegebene Modellpfade.' : 'Experiment: lokale Heuristik und Dijkstra-Vorschau; ersetzt keinen Backend-Optimierer.');
+    }
+}
+
+function updateRssiSelectionStatus() {
+    if (operationStage !== 'rssi_neighbors' || !rssiSelection) return;
+    const missing = Object.values(nodeResults).filter(result => !result.reachable).length;
+    const isolated = rssiSelection.isolatedIds;
+    const detail = isolated.length ? ` Ohne direkten Partner: ${isolated.join(', ')} (Funklage/N-Konflikt).` : '';
+    statusMessage(`RSSI-Modell: direkte Partner ≤ ${maxPartnersN}; zuerst Anbindung, dann stärkere Links. ${missing} Knoten ohne Masterpfad.${detail}`, Boolean(missing || isolated.length));
 }
 
 function updatePilotInterval(value) {
@@ -395,7 +422,8 @@ window.addEventListener('DOMContentLoaded', () => {
 
     document.getElementById('max-partners-n').addEventListener('change', (e) => {
         const requested = Number(e.target.value);
-        if (pendingConfiguration || !Number.isInteger(requested) || requested < 1 || requested > 9 || !topologyFits(targetSollLinks, requested) || !topologyFits(standardNet1Links, requested)) {
+        if (pendingConfiguration || !Number.isInteger(requested) || requested < 1 || requested > 9 ||
+            (operationStage !== 'rssi_neighbors' && (!topologyFits(targetSollLinks, requested) || !topologyFits(standardNet1Links, requested)))) {
             e.target.value = maxPartnersN;
             statusMessage('N nicht übernommen: aktive und statische Rückfalltopologie müssen die Grenze für alle Knoten einhalten.', true);
             return;
@@ -445,7 +473,7 @@ window.addEventListener('DOMContentLoaded', () => {
 });
 
 function setDragMode(mode) {
-    if (mode === 'connect' && operationStage === 'v1_strict') return;
+    if (mode === 'connect' && operationStage !== 'v2_optimize') return;
     dragMode = mode;
     closeEdgePopover();
     const btnConnect = document.getElementById('mode-connect');
@@ -633,6 +661,7 @@ function setupSvgDragAndDrop() {
 
 // Experimental edits follow the same validation and confirmation process as presets.
 function createOrEnableSollLink(u, v) {
+    if (operationStage === 'rssi_neighbors') return applyTopologyPreset('custom');
     if (operationStage === 'v1_strict') {
         statusMessage('Nicht freigegeben: In Version 1 wird die vollständige Topologie über die Auswahl gewechselt.', true);
         return false;
@@ -724,8 +753,8 @@ function updateEdgeInspectorPanels(edgeObj) {
     const btnToggle = document.getElementById('popover-btn-toggle');
     const txtToggle = document.getElementById('popover-toggle-text');
     const sideBtnToggle = document.getElementById('side-btn-toggle');
-    document.getElementById('popover-btn-delete').disabled = operationStage === 'v1_strict';
-    document.getElementById('side-btn-delete').disabled = operationStage === 'v1_strict';
+    document.getElementById('popover-btn-delete').disabled = operationStage !== 'v2_optimize';
+    document.getElementById('side-btn-delete').disabled = operationStage !== 'v2_optimize';
 
     if (edgeObj.cut) {
         btnToggle.className = 'w-full px-2.5 py-1.5 rounded-lg bg-emerald-950/80 border border-emerald-600/70 text-emerald-200 hover:bg-emerald-900 transition font-bold flex items-center justify-center gap-1.5';
@@ -770,6 +799,7 @@ function toggleLinkCut(u, v) {
 }
 
 function removeLinkCompletely(u, v) {
+    if (operationStage === 'rssi_neighbors') return applyTopologyPreset('custom');
     if (operationStage === 'v1_strict') {
         statusMessage('Version 1: Löschen würde die gespeicherte Topologie verändern und ist gesperrt.', true);
         return false;
@@ -844,16 +874,24 @@ function runMeasurementAndDijkstraRound({record = false} = {}) {
         const rssi = Math.min(uv.rssi, vu.rssi);
         const rtt = Math.max(3, Math.round(factor * 8 + Math.max(0, -65 - rssi) * 0.65 + stressPenalty + 0.3 / pilotIntervalSec));
         return {u, v, key, uv, vu, distanceMeters: Math.round(distance * 0.12), cut, nodeOffline, signalLost, isBroken,
-            inSoll: allowed.has(key), rssi, rtt, deliveryRate: Math.min(uv.deliveryRate, vu.deliveryRate),
+            inSoll: operationStage !== 'rssi_neighbors' && allowed.has(key), rssi, rtt, deliveryRate: Math.min(uv.deliveryRate, vu.deliveryRate),
             simThroughput: null, simBer: null, isAllowedPartner: false, isRoutingActive: false};
     });
-    const degrees = Array(10).fill(0);
-    const candidates = computedEdges.filter(edge => !edge.isBroken && (edge.inSoll || operationStage === 'v2_optimize'));
-    candidates.sort((a, b) => Number(b.inSoll) - Number(a.inSoll) || b.rssi - a.rssi || a.key.localeCompare(b.key));
-    for (const edge of candidates) {
-        if (degrees[edge.u] < maxPartnersN && degrees[edge.v] < maxPartnersN) {
-            edge.isAllowedPartner = true;
-            degrees[edge.u]++; degrees[edge.v]++;
+    if (operationStage === 'rssi_neighbors') {
+        // Central topology calculation in the browser's backend model.
+        // Simulated ESP32 nodes report all observations; they do not select peers.
+        rssiSelection = selectRssiNeighbors(computedEdges, Object.values(nodesData).filter(node => !node.offline).map(node => node.id), maxPartnersN);
+        for (const edge of rssiSelection.edges) edge.isAllowedPartner = true;
+    } else {
+        rssiSelection = null;
+        const degrees = Array(10).fill(0);
+        const candidates = computedEdges.filter(edge => !edge.isBroken && (edge.inSoll || operationStage === 'v2_optimize'));
+        candidates.sort((a, b) => Number(b.inSoll) - Number(a.inSoll) || b.rssi - a.rssi || a.key.localeCompare(b.key));
+        for (const edge of candidates) {
+            if (degrees[edge.u] < maxPartnersN && degrees[edge.v] < maxPartnersN) {
+                edge.isAllowedPartner = true;
+                degrees[edge.u]++; degrees[edge.v]++;
+            }
         }
     }
     const active = computedEdges.filter(edge => edge.isAllowedPartner);
@@ -877,6 +915,27 @@ function runMeasurementAndDijkstraRound({record = false} = {}) {
             deliveryRate: tx ? Number(tx.deliveryRate.toFixed(1)) : null, simThroughput: null, simBer: null};
     }
     if (record) { nodesData[0].lastReportRound = roundCount; recordRound(); }
+    for (let i = 0; i <= 9; i++) {
+        const result = nodeResults[i];
+        // Internal observed topology for the UI, not a locally chosen candidate list
+        // and not a required field in the node's measurement report.
+        result.activeNeighbors = active.filter(edge => edge.u === i || edge.v === i).map(edge => edge.u === i ? edge.v : edge.u);
+        result.linkMeasurements = computedEdges.filter(edge => (edge.u === i || edge.v === i) && !edge.cut && !edge.nodeOffline)
+            .map(edge => {
+                const rx = edge.u === i ? edge.vu : edge.uv;
+                return {neighbor_id: edge.u === i ? edge.v : edge.u,
+                    rx_rssi_mean_dbm: rx.rssi, rx_expected: rx.expected, rx_unique: rx.unique,
+                    rx_delivery_ratio: rx.expected > 0 ? rx.unique / rx.expected : null,
+                    model_rtt_us: edge.isBroken ? null : edge.rtt * 1000,
+                    rtt_median_us: null, rtt_p95_us: null, rtt_samples: null,
+                    rtt_status: edge.isBroken ? 'no_return_path' : 'modeled',
+                    goodput_bps: null, ber: null, data_origin: 'simulated_model'};
+            })
+            .filter(link => link.rx_rssi_mean_dbm >= -90 && link.rx_unique > 0)
+            .sort((a, b) => b.rx_rssi_mean_dbm - a.rx_rssi_mean_dbm || a.neighbor_id - b.neighbor_id);
+        result.nextHopToMaster = i !== 0 && result.reachable ? result.bestPath.at(-2) : null;
+    }
+    updateRssiSelectionStatus();
     if (activePopoverEdge) {
         const edge = computedEdges.find(edge => edge.key === linkKey(activePopoverEdge.u, activePopoverEdge.v));
         if (edge) updateEdgeInspectorPanels(edge);
@@ -1197,7 +1256,7 @@ function updateUI() {
                 <button onclick="toggleLinkCut(${e.u}, ${e.v})" class="px-1.5 py-0.5 rounded border ${e.cut ? 'bg-emerald-950/70 border-emerald-700 text-emerald-300' : 'bg-amber-950/70 border-amber-700 text-amber-300'}" title="${e.cut ? 'Verbindung einschalten' : 'Verbindung ausschalten'}">
                     <i class="fa-solid ${e.cut ? 'fa-power-off' : 'fa-link-slash'}"></i>
                 </button>
-                ${operationStage === 'v1_strict' ? '' : e.inSoll ? `<button onclick="removeLinkCompletely(${e.u}, ${e.v})" class="px-1.5 py-0.5 rounded bg-rose-950/60 border border-rose-800/60 text-rose-300 hover:bg-rose-900" title="Verbindung löschen"><i class="fa-solid fa-trash-can"></i></button>` : `<button onclick="createOrEnableSollLink(${e.u}, ${e.v})" class="px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-800/60 text-emerald-300 hover:bg-emerald-900" title="Verbindung aufbauen"><i class="fa-solid fa-plus"></i></button>`}
+                ${operationStage !== 'v2_optimize' ? '' : e.inSoll ? `<button onclick="removeLinkCompletely(${e.u}, ${e.v})" class="px-1.5 py-0.5 rounded bg-rose-950/60 border border-rose-800/60 text-rose-300 hover:bg-rose-900" title="Verbindung löschen"><i class="fa-solid fa-trash-can"></i></button>` : `<button onclick="createOrEnableSollLink(${e.u}, ${e.v})" class="px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-800/60 text-emerald-300 hover:bg-emerald-900" title="Verbindung aufbauen"><i class="fa-solid fa-plus"></i></button>`}
             </td>
         `;
         const template = document.createElement('template');

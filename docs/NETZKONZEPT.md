@@ -2,6 +2,8 @@
 
 **Stand: 24.11.2026 · Ideensammlung, keine Implementierungsspezifikation.**
 
+**Konkretisierte erste Version:** [KONZEPT_VERSION_1.md](KONZEPT_VERSION_1.md) beschreibt den ausführbaren PC-Aufbau mit **zehn Netzknoten plus Software-Master**, zwei festen Topologien und **zwei bis drei direkten Nachbarn je Gerät**. Der gesamte Verkehr des dort definierten Profils wird als einzelne Datagramme simuliert. Das neue Frontend liegt unter `frontend/`, die API unter `backend/` und das simulierte Netz unter `simulated_network/`. Die V1-Spezifikation konkretisiert die Modellparameter und kennzeichnet simulierte BER ausdrücklich; Hardware- und spätere Optimierungsziele dieses Grundkonzepts bleiben erhalten.
+
 Das bisherige Projekt soll perspektivisch durch den hier beschriebenen Ansatz ersetzt werden. Diese Datei hält zunächst nur die neue Idee fest. Ein Zurücksetzen, Überschreiben oder Umbauen des bestehenden Codes ist in diesem Schritt nicht vorgesehen. Die bisherigen Anleitungen beschreiben weiterhin den alten Zwei-Geräte-Aufbau.
 
 Die Abschnitte **Vorgaben**, **eigene Interpretationen**, **Vorschläge** und **offene Punkte** sind bewusst getrennt. Interpretationen und Vorschläge sind noch keine beschlossenen Anforderungen. Die gemeinsam übernommene Richtung für Datenformate und Nachrichten ist in Abschnitt 5 dokumentiert; konkrete Feldgrößen und vollständige Schemas bleiben auszuarbeiten.
@@ -19,16 +21,17 @@ Die Abschnitte **Vorgaben**, **eigene Interpretationen**, **Vorschläge** und **
 ### Netz
 
 - Das Netz besteht aus ESP32, die **nicht alle direkt miteinander verbunden** sind.
-- Ein **Master** kommuniziert über die serielle Schnittstelle mit dem Backend.
+- Ein **Master** kommuniziert im späteren Hardwareaufbau über die serielle Schnittstelle mit dem Backend. **Für den nächsten Schritt ist der Master zunächst PC-Software**; die übrigen Knoten und ihre Übertragungen werden ebenfalls simuliert. Die logische Master-/Netzschnittstelle bleibt dabei erhalten.
+- **Höhere Masterkapazität:** Dem Master soll mehr nutzbare Übertragungskapazität als einem gewöhnlichen Relais zur Verfügung stehen, damit er im Lastverteilungstest die aggregierten Datenströme aufnehmen und an das Backend weitergeben kann. Funkzugang, Verarbeitung und Backend-Anbindung sind gemeinsam zu dimensionieren. Im Simulator wird dies explizit modelliert; die konkrete Hardwareumsetzung bleibt offen. Details und Nachweis: [Masterkapazität im physischen Versuch](PHYSISCHER_NETZBETRIEB_UND_EFFEKTE.md#52-mehr-übertragungskapazität-für-den-master).
 - Jeder Knoten besitzt eine definierte Sendeleistung. Sie kann in der GUI festgelegt werden oder zufällig innerhalb eines vorgegebenen Bereichs schwanken.
 - **Physischer Versuchsaufbau:** Die ESP32 befinden sich auf engem Raum, auch die äußeren Knoten des dargestellten Netzes. Größere Entfernungen bzw. schwächere Funkstrecken sollen unter anderem durch reduzierte Sendeleistung nachgebildet werden. Eine feste Umrechnung von Sendeleistung in Entfernung ist damit nicht vereinbart.
 - **Beweglichkeit:** Die ESP32-Netzknoten sollen sich frei im Raum bewegen können. Der seriell angeschlossene Master kann dabei stationär bleiben; eine ebenfalls freie Bewegung des Masters erfordert eine passende Anbindung und Stromversorgung.
 - **Dynamisches Versuchsziel:** Mit den physischen ESP32 soll ein Netz mit zeitlich veränderlicher Verbindungsqualität, unterschiedlichen Auslastungen und wechselnder Verfügbarkeit von Knoten und Verbindungen nachgebildet werden. Die [Übersicht zum physischen Netzbetrieb](PHYSISCHER_NETZBETRIEB_UND_EFFEKTE.md) beschreibt mögliche Effekte, Grenzen und Vorschläge zur Durchführung. Die konkreten Mechanismen und Parameter sind noch festzulegen.
-- Jeder Knoten hat **höchstens N direkte Nachbarn**. Die Grenze ist eine Obergrenze; weniger Nachbarn sind zulässig.
+- Jeder Knoten soll **mindestens einen direkten Partner haben, solange dies physikalisch möglich ist**, und darf **höchstens N direkte Nachbarn** haben. Für die automatische Auswahl werden die verbindungsstärksten verfügbaren Nachbarn **nach RSSI** bevorzugt. N begrenzt ausschließlich direkte aktive Partner, weder die Kettenlänge noch die Zahl der Einträge einer RSSI-Liste.
 - Die Knoten stellen ihre vorgesehenen Nachbarschaftsbeziehungen **auf Aufforderung des Masters** her.
 - Bereits bei der Initialisierung kennen sie ihre vorgesehenen Partner und einen Weg zum Master, gegebenenfalls über andere Knoten.
 - In einem definierten Zeitraum prüfen alle Knoten die Verbindungsqualität zu ihren Nachbarn, soweit dies technisch möglich ist.
-- Jeder Knoten erstellt eine eigene Verbindungstabelle: eine mit seiner ID „signierte“ Liste von Tupeln **(Nachbarknoten, Verbindungsstärke, Latenz)**. Bedeutung von „signiert“, Einheit und Messverfahren sind noch offen.
+- Jeder Knoten meldet eine **vollständige lokale Verbindungsmessliste** (`link_measurements`): RSSI, RTT (Hin-und-zurück-Laufzeit), Zustellzähler, Messrichtung und Aktualität für alle erfassten ESP32, auch außerhalb zugewiesener Partnerschaften. Fehlende Einzelmetriken werden als nicht verfügbar gemeldet. Der Knoten trifft keine Topologie- oder Top-N-Auswahl; das Backend berechnet sie, der Master verteilt sie. Der nächste Hop zum Master stammt aus der zugewiesenen Routingtabelle. Die ID bezeichnet die Herkunft; eine kryptografische Signatur ist gesondert zu entscheiden.
 - Knoten ohne direkte Master-Verbindung leiten ihre Tabellen über den bekannten Weg zum Master weiter.
 - Der Master reicht die einzelnen JSON-Strukturen der Ursprungsknoten an das Backend weiter.
 - Das Backend übermittelt dem Master seriell eine neue Routingtabelle. Format, Verteilung und Aktivierung werden noch ausgearbeitet.
@@ -39,6 +42,8 @@ Die Abschnitte **Vorgaben**, **eigene Interpretationen**, **Vorschläge** und **
 - Erstellt daraus eine einheitliche Netzstruktur und übermittelt diese an das Frontend.
 - Speichert für die erste Testversion **zwei vollständige Topologien**, zwischen denen über das Frontend gewechselt werden kann. Später soll die Topologie anhand der Verbindungstabellen erstellt und anschließend **Dijkstra** für die Pfadberechnung eingesetzt werden.
 - Berücksichtigt Kriterien, die im Frontend ausgewählt bzw. verändert werden können.
+- Berücksichtigt bei der späteren Topologieauswahl zusätzlich **Verbindungsstabilität, abgeleitet aus der Ausfallrate**. Bewertungsfenster, Ausfalldefinition und Gewichtung werden noch festgelegt; die Übersicht der Kriterien steht unter „Bestätigte Kriterien und Auswertungsziele“.
+- **Lastverteilung als zusätzliches Ziel:** Ein wegen guter Verbindungseigenschaften häufig gewählter Partner kann durch die gebündelte Last zum Flaschenhals werden. Verkehr soll dann auf andere ausreichend zuverlässige Knoten umgeroutet werden, um den insgesamt zugestellten Nutzdatendurchsatz zu erhöhen. Im lastverteilenden Betrieb darf dafür von der reinen RSSI-Präferenz abgewichen werden; N und die erforderliche Erreichbarkeit bleiben einzuhalten. Version 1 kann den Fall mit zwei vorbereiteten Topologien prüfen; die automatische lastabhängige Auswahl folgt später.
 
 ### Frontend
 
@@ -48,12 +53,38 @@ Die Abschnitte **Vorgaben**, **eigene Interpretationen**, **Vorschläge** und **
 - Zeigt das Netz anhand der vom Backend gelieferten Verbindungsstruktur grafisch an.
 - Zeigt in der ersten Version **RTT, RSSI und Zustellquote** sowie Platzhalter für **Durchsatz und BER**. Später lassen sich Kriterien für die Topologieauswahl einstellen.
 - Ermöglicht die Einstellung des Intervalls einer periodischen **Pilotsequenz zur geplanten BER-Erfassung**, beispielsweise einmal pro Sekunde. Das genaue BER-Messverfahren bleibt technisch zu prüfen.
+- Zeigt die **zeitliche Knotenverfügbarkeit als gestapeltes Flächendiagramm**: Jeder verfügbare Knoten trägt 1 bei, jeder als nicht verfügbar erkannte Knoten 0. Die Oberkante zeigt die Anzahl verfügbarer Knoten, die Fläche die aufsummierte verfügbare Knotenzeit.
+- Zeigt den **zeitlichen Nutzdatendurchsatz als gestapeltes Flächendiagramm**: Jeder Ursprungsknoten trägt seinen am Master empfangenen Nutzdatenstrom bei. Die Oberkante zeigt den Gesamtstrom, die Fläche die insgesamt empfangene Nutzdatenmenge. Ohne belastbare Durchsatzerfassung bleibt diese Darstellung nicht verfügbar.
+- Verwendet in beiden Zeitdiagrammen **dieselbe Zeitachse, eine feste Knotenreihenfolge und dieselben Knotenfarben**. Die übernommene Darstellung und ihre Messbedeutung sind in Abschnitt 2 erläutert.
+- Zeigt für **jeden vollständigen Ast vom Endknoten bis einschließlich Master** Durchsatz und BER pro Station als Balkendiagramme. Beide Größen erhalten getrennte Skalen; Farben und Messrichtungen bleiben eindeutig. Die bestätigte Vorschau und die Zuordnung von TX, RX und BER stehen ebenfalls in Abschnitt 2.
+- **Unterer Diagrammbereich mit Tabs:** Die Grafik **„Gesamtgoodput im Zeitverlauf“** und die weiteren Auswertungen teilen sich einen Darstellungsbereich. Eine sichtbare Tab-Leiste nach dem Vorbild von Browser-Tabs schaltet zwischen den Ansichten um. Die Zuordnung und das Verhalten sind in Abschnitt 2 festgehalten.
+
+### Bestätigte Kriterien und Auswertungsziele
+
+Die folgenden Kriterien gehören zur späteren Topologieauswahl bzw. ihrer Bewertung. Der Nutzer soll im Frontend festlegen können, welche davon berücksichtigt werden. Die konkrete Zielfunktion, Prioritäten, Mindestanforderungen, Normalisierung und Gewichte sind weiterhin offen; die feste erste Testversion erhält dadurch keinen bereits implementierten Mehrkriterienoptimierer.
+
+| Kriterium | Gewünschtes Ziel | Stand |
+|---|---|---|
+| **RTT** | Geringe Hin-und-zurück-Laufzeit. Direkte Link-RTT und Ende-zu-Ende-RTT getrennt behandeln. | Für Version 1 vorgesehen; Messparameter noch zu konkretisieren. |
+| **RSSI** | Ausreichend starke Verbindungen; im reinen RSSI-Vergleichsmodus stärkere verfügbare Kandidaten bevorzugen. | Gerichtete Originalmesswerte erhalten; gemeinsame Linkbewertung noch festzulegen. |
+| **Zustellquote** | Hoher Anteil eindeutig zugestellter Pakete. | Für Version 1 vorgesehen; Messfenster und Bezugszähler festlegen. |
+| **Verbindungsstabilität** | Wenige Verbindungsabbrüche und kurze Ausfallzeiten. Die Bewertung wird aus der Ausfallrate abgeleitet. | Als zusätzliches Kriterium bestätigt; Ausfallverfahren, Beobachtungsfenster und Kostenabbildung offen. |
+| **Nutzdatendurchsatz / Goodput** | Viele tatsächlich am Ziel zugestellte Nutzdaten pro Zeit. | Belastbare Erfassung folgt später; bis dahin nicht verfügbar. |
+| **Lastverteilung** | Flaschenhälse entlasten und ausreichend zuverlässige Alternativen nutzen, um den Gesamtnutzdatendurchsatz zu verbessern. | Als Ziel aufgenommen; Lastmeldungen, Reserven und Umschaltschwellen offen. |
+| **BER** | Geringer Anteil fehlerhafter Bits auf einer ausdrücklich definierten Empfangsebene. | Messverfahren und Zugriff auf fehlerhafte Bits offen; Anzeige bleibt bis dahin Platzhalter. |
+
+**Einzuhaltende Bedingungen:** Höchstens N aktive direkte Partner pro Knoten, gültige Freigaben und geforderte Wege zum Master einschließlich der nötigen Rückwege. Mindestens ein Partner ist anzustreben, soweit physische Kandidaten und die Kapazitätsgrenzen beider Enden dies zulassen. Unlösbare Anforderungen werden gemeldet; N wird nicht still erhöht. Topologieauswahl und anschließende Pfadberechnung bleiben getrennte Schritte. Die zeitliche Netzverfügbarkeit aus Abschnitt 2 dient als zusätzliche Gesamtbewertung.
+
+**Verbindlich ergänztes Kriterium, Auswertungsverfahren noch als Vorschlag:** Die Ausfallrate kann als **Zahl erkannter Verbindungsabbrüche / bekannte Beobachtungsdauer**, beispielsweise in Abbrüchen pro Minute, erfasst werden. Ergänzend sind Ausfallzeitanteil und Wiederherstellungsdauer zu betrachten: Ein einziger langer Ausfall darf nicht wegen seiner niedrigen Abbruchzahl als besonders stabil gelten. Ein einzelner verlorener Prüfdatensatz ist noch kein Verbindungsabbruch. Die noch festzulegende Ausfallerkennung muss zeitlich bestätigt sein und wiederholte erfolglose Prüfungen während desselben Ausfalls als einen Vorgang behandeln.
+
+**Datengrundlage für Stabilität:** Bestätigte Linkzustände mit Zeit- und Richtungsbezug auswerten. Unbeobachtete Zeiträume bleiben unbekannt; eine neue oder kaum beobachtete Verbindung erhält nicht automatisch die beste Bewertung. Geplante Freigabeänderungen werden von ungeplanten Kontaktverlusten unterschieden, simulierte Fehler entsprechend gekennzeichnet. Das Backend kann die Statistik aus den Zustandsverläufen ableiten; zusätzliche Knoten-Zähler sind gegebenenfalls ein späterer Schemaentwurf. Die ESP32 wählen dadurch weiterhin keine eigenen Partner oder Topologien. Knotenerreichbarkeit über einen gesamten Pfad und Stabilität einer einzelnen Verbindung sind unterschiedliche Auswertungen.
 
 ### Ergaenzte Festlegungen aus der gemeinsamen Konzeptbesprechung
 
-Die folgenden Punkte sind vom Nutzer bestaetigt und gelten als Anforderungen fuer die erste Testversion:
+Die folgenden Punkte sind vom Nutzer bestätigt und beschreiben die erste Testversion sowie ausdrücklich bezeichnete spätere Ausbaustufen:
 
-- **Nachbargrenze:** Jeder Knoten darf hoechstens **N direkte Nachbarn** haben. N ist eine Obergrenze, keine geforderte Mindest- oder Exaktzahl. Noch festzulegen ist, ob eine gerichtete Beziehung oder eine beidseitig bestaetigte Verbindung als ein Nachbar zaehlt; fuer die erste Version wird eine beidseitig bestaetigte Verbindung empfohlen.
+- **Nachbarzahl und Auswahl, präzisiert am 24.11.2026:** Mindestens ein direkter Partner, solange physikalisch möglich; höchstens **N direkte aktive Nachbarn**, bevorzugt die stärksten nach RSSI. N selbst ist keine geforderte Exaktzahl. Die RSSI-Liste darf mehr als N Geräte enthalten. Noch festzulegen ist, ob eine gerichtete Beziehung oder eine beidseitig bestätigte Verbindung als ein Nachbar zählt; empfohlen wird weiterhin die beidseitig bestätigte Verbindung.
+- **Master als PC-Software:** Die nächste Netzsimulation verwendet zunächst einen Software-Master auf dem PC. Ein physischer ESP32-Master ist dafür nicht erforderlich; die Hardwareanbindung folgt später.
 - **Zwei vollständige Topologien:** Das Backend speichert zwei komplette Topologien mit den vorgesehenen Nachbarschaften. Das Frontend wählt die Zieltopologie; der Master verteilt sie an die Knoten. Gemeint sind zwei Netzstrukturen, zwischen denen gewechselt wird. Periodische Statusmeldungen erfassen die tatsächlich bestätigten Nachbarschaften. Solltopologie und beobachtete Topologie werden getrennt geführt.
 - **Wiederverbindung:** Ein Knoten ohne Netzverbindung versucht wiederholt, mindestens einen anderen Knoten zu erreichen. Welche Kontakte dafür freigegeben sind und wann ein Ausfall angenommen wird, wird in Abschnitt J als Vorschlag präzisiert.
 - **Sicherer Wechsel und statischer Rückfall in Version 1:** Eine neue Konfiguration wird erst aktiv, wenn die betroffenen Knoten sie erhalten und bestätigt haben. Bei einem Fehler sollen alle Knoten auf eine fest gespeicherte Rückfalltopologie zurückfallen. Diese entspricht zunächst dem ursprünglichen Startnetz und wird im laufenden Versuch nicht automatisch neu ausgewählt. Rückfallfrist und Verhalten bei teilweise aktivierter Konfiguration müssen noch festgelegt werden.
@@ -64,11 +95,115 @@ Die folgenden Punkte sind vom Nutzer bestaetigt und gelten als Anforderungen fue
 
 **Klärung zur Initialisierung:** Gemeint ist ein festes Startnetz, das vor Beginn der Messungen bekannt ist. Die Knoten erhalten daraus ihre vorgesehenen Nachbarn und den Weg zum Master. In Version 1 dient diese fest gespeicherte Startkonfiguration zugleich als unverändertes Rückfallziel, auch wenn im Frontend auf die andere Betriebstopologie gewechselt wird. Erst in einer späteren Version wird das Rückfallziel periodisch anhand noch festzulegender Kriterien aktualisiert.
 
+### Präzisierung: RSSI-Auswahl, Masterrichtung und Weiterleitung
+
+**Zuständigkeit, verbindlich präzisiert:** Das Backend entscheidet anhand der vollständigen Messberichte über Partner und Topologie. Der Master verteilt die ausgewählte Konfiguration. Ein ESP32 misst und meldet, setzt zugewiesene Partner/Routen um und bestätigt ihren tatsächlichen Zustand. Er wählt weder eigene Top-N-Kandidaten noch verwirft er Messdaten wegen N. Eine lokale Prüfung der empfangenen Konfiguration auf technische Umsetzbarkeit ist keine eigenständige Nachbarauswahl. Die zentrale Berechnung des Browsermodells bildet diese Backendrolle ab, keine verteilte ESP32-Entscheidung.
+
+**Messumfang:** Neben RSSI werden insbesondere direkte RTT sowie erwartete und eindeutig empfangene Prüfpakete zur Zustellquote erfasst. Das gilt auch für noch nicht als Betriebspartner zugewiesene Geräte, soweit beidseitige Messung möglich und vom Master geplant ist. Dafür werden kurze Messkontakte von aktiven Weiterleitungspartnerschaften getrennt. Aus einem nur einseitigen Empfang folgt keine RTT; der Wert bleibt dann `null` mit Grund. Durchsatz/Goodput und BER bleiben bis zur jeweiligen belastbaren Umsetzung ausdrücklich nicht verfügbar. N begrenzt die aktiven Betriebspartner, nicht die Messliste oder die zentral geplanten Messkontakte.
+
+**Schlanker Messbericht:** `active_neighbors` entfällt als separates Pflichtfeld. Der Master kennt die von ihm verteilte Sollkonfiguration. Falls der tatsächliche Verbindungszustand gemeldet werden soll, erfolgt das getrennt als `link_status` bzw. in einer Konfigurationsantwort; daraus entsteht keine lokale Auswahlbefugnis. Die allgemeine Messliste heißt `link_measurements` statt der bisherigen engeren Bezeichnung `rssi_neighbors`.
+
+**Bestätigt:** Die Nachbarzahl beschreibt direkte Verbindungen. Ein Netz mit N = 2 darf beispielsweise die Kette `M–A–B–C–D` bilden; innere Knoten haben je zwei direkte Partner. Die Kette wird durch N nicht auf zwei Sprünge begrenzt. `hop_limit` ist davon unabhängig eine vorgeschlagene Sicherung einzelner Nachrichten gegen endlose Weiterleitung bei Schleifen. Es ist keine Topologievorgabe und wird nicht aus N abgeleitet.
+
+**Bestätigt:** Alle in der lokalen RSSI-Liste enthaltenen ESP32 werden mit ihren Empfangspegeln gemeldet. Ein nur hörbares Gerät belegt dadurch noch keinen aktiven Partnerplatz. Die Rangfolge ist absteigend: −50 dBm ist stärker als −80 dBm. Die vollständige Messliste bleibt von zugewiesenen Partnern und Routingvorgaben getrennt; tatsächliche Verbindungszustände werden bei Bedarf über `link_status` bzw. Konfigurationsantworten gemeldet. Ein zusätzliches Pflichtfeld `active_neighbors` wird dadurch nicht wieder eingeführt.
+
+**Ergänztes Ziel zur Lastverteilung:** RSSI bleibt ein Qualitäts- und Auswahlkriterium. Für den Lastverteilungstest wird zusätzlich die Auslastung von Knoten und Pfaden berücksichtigt: Der stärkste Partner muss nicht den höchsten Gesamtdurchsatz ermöglichen. Der reine RSSI-Modus bleibt ein Vergleichsfall. Schwellwerte, zulässige Qualitätsuntergrenzen und Regeln für automatische Umleitungen sind noch festzulegen; der [konkrete Flaschenhalstest](PHYSISCHER_NETZBETRIEB_UND_EFFEKTE.md#51-testfall-guter-verbindungspartner-wird-zum-flaschenhals) beschreibt Aufbau und Erfolgskriterium.
+
+**Vorschlag zur Umsetzung, noch nicht entschieden:** Bei gegenseitig bestätigten Partnerschaften müssen Kapazität und Freigabe beider Enden zusammenpassen. Für eine gemeinsame Bewertung bietet sich der schlechtere RSSI beider Richtungen an; die gerichteten Originalmesswerte bleiben gespeichert. Die Auswahl soll vermeidbare Isolation verhindern und die geforderte Master-Erreichbarkeit berücksichtigen, bevor verbleibende Plätze nach RSSI belegt werden. Unabhängig gewählte lokale Top-N-Listen garantieren diese Eigenschaften nicht. Auch ein physisch hörbarer Partner garantiert noch keine zulässige Lösung: Bei einem Stern aus drei Blättern und einem Zentrum mit N = 2 kann nicht jedes Blatt zugleich einen Partner bekommen. Ein solcher Konflikt muss gemeldet werden; N darf nicht still erhöht werden.
+
+**Bestätigte Trennung der Betriebsarten:** Zwei feste Topologien bleiben wählbare reproduzierbare Testszenarien. Sie garantieren keine jederzeit stärkste Auswahl aus allen hörbaren Kandidaten. Daneben gilt für das automatisch gebildete RSSI-Netz die ergänzte Nachbaranforderung. Im Browsermodell gibt es dafür einen eigenen lokalen Modus; ein PC-Master mit echtem Nachrichtenprotokoll wird erst im nächsten Schritt erstellt.
+
+**Berichtsstruktur als Entwurf:** Jeder Knoten erzeugt einen eigenständigen Ursprungsbericht. Er kennt seine aktiven Nachbarn und mindestens den konfigurierten nächsten Hop zum Master, sobald ein gültiger Pfad existiert. Der letzte Sender eines empfangenen Pakets ist eine getrennte Transportangabe. Einen Bericht des vorherigen Weiterleiters rekursiv einzubetten ist für die Weiterleitung nicht erforderlich und würde in verzweigten Netzen keine eindeutige Struktur bilden. Ein konkreter flacher Strukturvorschlag und ein Beispiel für Ursprung/Weiterleiter stehen in [Schnittstellen und Netzsimulation, Abschnitt 4.9](SCHNITTSTELLEN_UND_NETZSIMULATION.md#49-rssi-liste-nachbarn-und-berichtskette).
+
 ## 2. Grafische Übersicht
 
 ![Übersicht der drei Komponenten und des Regelkreises](images/netzkonzept.svg)
 
 Die Knotenanzahl und die gezeichneten Kanten sind nur ein Beispiel. Grün zeigt die Meldung einer Tabelle über einen Zwischenknoten zum Master. Die Grafik legt weder konkrete Partner noch eine feste Knotenzahl oder ein Funkprotokoll fest. Die Rückverteilung neuer Routen zeigt den beabsichtigten Ablauf; das zugehörige Protokoll ist noch offen.
+
+### Frontend: Unterer Diagrammbereich mit Tabs
+
+**Als Darstellungsanforderung bestätigt:** Im unteren Bereich des Frontends wird jeweils eine Auswertungsansicht angezeigt. Die in der Dashboard-Vorschau gezeigte Grafik **„Gesamtgoodput im Zeitverlauf“** ist eine dieser Ansichten. Über eine dauerhaft sichtbare Tab-Leiste oberhalb des Bereichs lassen sich die anderen Darstellungen auf derselben Fläche öffnen, ähnlich dem Wechsel zwischen Browser-Tabs.
+
+| Tab | Inhalt |
+|---|---|
+| **Gesamtgoodput** | Gesamtgoodput im Zeitverlauf mit Referenzphase, Umschaltphase und Lastverteilung; Kennzeichnung des Umleitungszeitpunkts. |
+| **Verfügbarkeit & Nutzdaten** | Die beiden zusammengehörigen gestapelten Flächendiagramme für Knotenverfügbarkeit und Nutzdatendurchsatz mit derselben Zeitachse und Knotenfarbzuordnung. |
+| **Astvergleich** | Durchsatz- und BER-Balkendiagramme entlang der vollständigen Äste bis zum Master; beide Messgrößen behalten ihre getrennten Skalen. |
+| **Linkmetriken** | Die vorgesehenen Detaildarstellungen für RTT, RSSI und Zustellquote des ausgewählten Knotens bzw. Links. |
+
+- Der aktive Tab ist eindeutig hervorgehoben. Die Tab-Leiste ist per Maus, Touch und Tastatur bedienbar; bei geringem Platz können die Tabs horizontal gescrollt werden.
+- Ein Tab-Wechsel verändert ausschließlich die Darstellung. Er startet weder eine neue Messung noch einen Topologiewechsel und setzt den laufenden Versuch nicht zurück. Messdatenerfassung und Historien werden unabhängig vom sichtbaren Tab fortgeführt.
+- Gewählter Zeitraum, Referenz-/Vergleichslauf und die jeweils passende Knoten-, Link- oder Astauswahl bleiben beim Wechsel erhalten. Gemeinsame Zeitfenster und Knotenfarben werden konsistent verwendet.
+- Netztopologie, Versuchssteuerung und Ergebniskennzahlen außerhalb des unteren Diagrammbereichs bleiben sichtbar. Die vorhandenen Diagrammvorschauen zeigen die Inhalte der jeweiligen Tabs, nicht die Anforderung, alle Auswertungen gleichzeitig nebeneinander anzuzeigen.
+- Nicht verfügbare Messgrößen bleiben im zugehörigen Tab mit Begründung erkennbar; fehlende Durchsatz- oder BER-Erfassung wird nicht durch Beispielwerte ersetzt.
+
+### Frontend: Zeitdiagramme für Verfügbarkeit und Nutzdatendurchsatz
+
+**Als Darstellungsanforderung übernommen am 24.11.2026:** Die beiden folgenden Zeitdiagramme gehören zum Frontend-Konzept. Die Grafik zeigt synthetische Beispieldaten und legt keine tatsächlichen Messwerte, feste Knotenzahl oder bereits implementierte Durchsatzerfassung fest.
+
+![Frontend-Entwurf: zeitliche Knotenverfügbarkeit und Nutzdatendurchsatz als gestapelte Flächendiagramme mit gleichbleibenden Knotenfarben](images/verfuegbarkeit-datenverkehr-vorschau.png)
+
+[Skalierbare Fassung der Zeitdiagramme](images/verfuegbarkeit-datenverkehr-vorschau.svg).
+
+#### Zeitliche Knotenverfügbarkeit
+
+- **X-Achse:** Zeit seit Versuchsbeginn in Sekunden; bei längeren Versuchen entsprechend passend beschriften.
+- **Y-Achse:** Summe der verfügbaren Netzknoten. Jeder dargestellte Knoten hat einen binären Beitrag: **1 = Master erreichbar**, **0 = nach dem festgelegten Ausfallverfahren nicht verfügbar**. Eine lediglich lokale Nachbarschaft ohne nutzbaren Masterpfad genügt nicht für den Wert 1.
+- **Knotenbeiträge:** Pro Knoten ein Farbbereich. Bei Verfügbarkeit beträgt seine Höhe genau 1; bei Nichtverfügbarkeit entfällt sein Beitrag. Die Farben stammen aus einer unterscheidbaren Farbskala und bleiben über die Zeit und zwischen beiden Diagrammen gleich zugeordnet.
+- **Gesamtsumme:** Die obere Begrenzung der gestapelten Flächen zeigt die Zahl gleichzeitig verfügbarer Knoten. Zustandswechsel werden als Stufen dargestellt; zwischen 0 und 1 werden keine vermeintlichen Zwischenzustände interpoliert.
+- **Fläche unter dem Graphen:** Summe der verfügbaren Zeiten aller dargestellten Knoten, in **Knoten·Sekunden**. Bei vollständig beobachteter, unveränderter Knotenmenge ergibt die Division durch Knotenzahl × Beobachtungsdauer die mittlere Netzverfügbarkeit im Zeitfenster.
+- **Beobachtungsumfang:** Das genehmigte Beispiel zeigt neun Netzknoten; der Master dient als Bezugspunkt und wird nicht mitgestapelt. Die tatsächlich ausgewertete Knotenmenge und die Rolle des Masters müssen in der Darstellung benannt sein.
+
+**Datenqualität:** Fehlende oder veraltete Berichte beweisen für sich allein keinen physischen Knotenausfall. Das Backend muss aus dem noch festzulegenden Ausfallverfahren einen Zustand ableiten. Bis dahin bzw. bei unzureichender Beobachtung bleibt der Zustand **unbekannt** und wird als solcher gekennzeichnet. Unbekannte Zeitabschnitte dürfen nicht stillschweigend als 0 oder 1 integriert werden; eine unvollständige Gesamtauswertung muss ihre Datenabdeckung kenntlich machen. Ausfallfrist und Abtastintervall bleiben festzulegen.
+
+#### Zeitlicher Nutzdatendurchsatz
+
+- **X-Achse:** Dieselbe Zeitachse und dasselbe ausgewählte Zeitfenster wie bei der Knotenverfügbarkeit.
+- **Y-Achse:** Am Master empfangene Nutzdaten pro Zeit, beispielsweise in **kbit/s**. Die Einheit wird ausdrücklich angezeigt.
+- **Knotenbeiträge:** Pro Ursprungsknoten der tatsächlich empfangene Nutzdatenstrom. Knotenfarben und Stapelreihenfolge entsprechen dem Verfügbarkeitsdiagramm. Ein verfügbarer Knoten darf auch einen Datenstrom von 0 haben, wenn er keine Nutzdaten sendet.
+- **Gesamtsumme:** Die Oberkante zeigt die Summe aller dargestellten Ursprungsknotenströme. Der Verkehr wird dem ursprünglichen Sender zugeordnet; Zwischenknoten erzeugen durch Weiterleitung keinen weiteren Beitrag desselben Pakets.
+- **Messdefinition:** Für dieses Diagramm werden eindeutig und vollständig empfangene Nutzdaten gezählt. Wiederholungen, Duplikate, Paketköpfe, Messproben, Pilotsequenzen und Steuerpakete zählen nicht erneut bzw. nicht als Anwendungsnutzdaten. Damit zeigt das Diagramm **Goodput**, nicht die gesamte Funkkanalbelegung oder die zusätzliche Weiterleitungslast eines Relais.
+- **Fläche unter dem Graphen:** Insgesamt empfangene Nutzdatenmenge, bei einer Rate in kbit/s zunächst in kbit; eine Umrechnung in Mbit oder Byte muss mit passender Einheit erfolgen.
+- **Nicht verfügbare Messung:** Solange Nutzdatenzähler, Messfenster und Erfassung nicht belastbar definiert und umgesetzt sind, bleibt die Durchsatzgrafik ein Platzhalter. Fehlende Daten werden als Lücke bzw. nicht verfügbar dargestellt. Der Wert 0 bezeichnet einen tatsächlich erfassten Nullstrom, nicht eine fehlende Messung. Synthetische Daten müssen als Simulation gekennzeichnet sein.
+
+**Benötigte Daten für die spätere Umsetzung:** Das Backend liefert je Knoten den zeitbezogenen Verfügbarkeitszustand mit Datenqualität sowie die Zahl eindeutig am Master empfangener Nutzdatenbytes und die zugehörige Messdauer. Beide Zeitreihen erhalten Ursprungsknoten-ID, Zeit- bzw. Messfensterbezug und Datenherkunft. Der konkrete Nachrichtenvertrag, die Aktualisierungsintervalle und die Behandlung unvollständiger Fenster bleiben auszuarbeiten. Die erste Version mit RTT, RSSI und Zustellquote erhält dadurch keine vorgetäuschten Durchsatzmesswerte.
+
+### Frontend: Durchsatz und BER je Knoten entlang vollständiger Äste
+
+**Als Darstellungsanforderung bestätigt:** Die Astansicht ergänzt die beiden Zeitdiagramme. Für jeden vollständigen Ast werden die Knoten in der Reihenfolge **Endknoten → Zwischenknoten → Master** dargestellt. Durchsatz und BER erscheinen als nebeneinanderliegende Balkendiagramme mit eigenen Einheiten und Skalen. Die Knotenfarben entsprechen den Zeitdiagrammen; der in der Astansicht zusätzlich dargestellte Master erhält eine feste eigene Farbe.
+
+![Bestätigter Frontend-Entwurf: Balkendiagramme für Nutzdatenstrom und BER je Knoten entlang dreier vollständiger Äste bis zum Master](images/ast-durchsatz-ber-vorschau.png)
+
+[Skalierbare Fassung der Ast-Balkendiagramme](images/ast-durchsatz-ber-vorschau.svg).
+
+Das Beispiel zeigt die drei Äste des festen Startbaums: **K7 → K4 → K1 → Master**, **K8 → K5 → K2 → Master** und **K9 → K6 → K3 → Master**. Knotenzahl und Werte sind Beispiele; insbesondere die BER-Werte sind synthetische Illustrationen, keine Funkmessungen oder aus Paketverlust berechneten Werte.
+
+#### Zuordnung von Ast, Datenstrom und Messfenster
+
+- Ein Ast bezeichnet hier einen vollständig zugewiesenen Pfad eines betrachteten Endknotens bis zum Master. Bei Querlinks wird der tatsächlich betrachtete Routingpfad benannt; es werden nicht ungeprüft alle theoretisch möglichen Wege als Äste aufgezählt.
+- Ursprungsknoten, geordnete Knotenfolge, Konfigurations-/Routingversion und Messfenster werden gemeinsam angegeben. Bei einem Pfadwechsel sind Werte unterschiedlicher Pfade getrennt zuzuordnen.
+- Pro Ast wird **derselbe Nutzdatenstrom des Endknotens** an den einzelnen Stationen verfolgt. Eigene Nutzdaten eines weiterleitenden Zwischenknotens werden nicht in diesen Ursprungsstrom gemischt.
+- Ein gemeinsam genutzter Knoten, insbesondere der Master, darf in mehreren Astansichten erscheinen. Diese Darstellungen sind Vergleiche entlang von Pfaden; die Balken werden nicht zu einem vermeintlichen Gesamtnetzdurchsatz addiert.
+
+#### Durchsatz-Balken
+
+- **X-Achse:** Alle Stationen des Asts, einschließlich Endknoten und Master, in Weiterleitungsrichtung.
+- **Y-Achse:** Nutzdatenstrom je Station, beispielsweise in kbit/s, bezogen auf das ausgewiesene Messfenster.
+- **Endknoten:** Gesendeter Nutzdatenstrom des Ursprungsknotens, ausdrücklich als **TX / Start** beschriftet. Dieser angebotene Strom ist noch keine Bestätigung der Zielzustellung.
+- **Zwischenknoten und Master:** Eindeutig empfangener Nutzdatenstrom desselben Ursprungs, jeweils mit **RX von Vorgängerknoten** beschriftet. Wiederholungen und Duplikate werden nicht erneut gezählt.
+- Die Werte können zeigen, an welcher Stelle Nutzdaten verloren gehen oder sich zurückstauen. Für eine belastbare Interpretation müssen Messfenster, Pufferung und Bezugszähler bekannt sein. Die Beispielgrafik legt keine allgemeingültige Beziehung zwischen BER und Durchsatz und keine zwingend fallende Balkenfolge fest.
+
+#### BER-Balken
+
+- **X-Achse:** Dieselbe geordnete Stationsfolge wie beim Durchsatzdiagramm.
+- **Y-Achse:** Fehlerhafte / verglichene Bits; die Skalierung wird angegeben, beispielsweise **×10⁻⁴**. Durchsatz und BER teilen sich keine gemeinsame Werteskala.
+- Ein BER-Balken gehört zum **eingehenden Hop am jeweiligen Empfänger**. Beispiel: Bei K4 wird K7 → K4 bewertet; beim Master wird der jeweilige letzte Hop des betreffenden Asts bewertet.
+- Der Endknoten erzeugt den betrachteten Strom und besitzt dafür keinen eingehenden Hop. An dieser Station steht daher **nicht verfügbar**, statt einen erfundenen Nullwert oder einen beliebigen Gegenrichtungswert anzuzeigen.
+- Hop-BER-Werte werden weder aufaddiert noch als gemessene Ende-zu-Ende-BER ausgegeben. Empfangsebene, Pilot-/Musterkennung, verglichene Bitzahl, Fehlerzahl und Messfenster müssen zur Messung gehören.
+- Ohne belastbares BER-Verfahren bleiben die Balken nicht verfügbar. Ein ausgefallenes Pilotpaket liefert keine bekannte Bitfehlerzahl und wird separat als Paketverlust erfasst. Die Grenzen der geplanten periodischen Pilotsequenz aus Abschnitt K gelten weiterhin.
+
+**Benötigte Daten für die spätere Umsetzung:** Je Ast und Station werden Pfadzuordnung, Ursprung, eigener Knoten, Vorgängerknoten, TX-/RX-Rolle, eindeutige Nutzdatenzähler und Messdauer benötigt. Für BER kommen Empfangsrichtung, Referenzfolge und Bitvergleichszähler samt Empfangsebene hinzu. Das Backend führt die Berichte zusammen; das Frontend stellt die zugeordneten Werte dar. Die Bestätigung der Grafik entscheidet noch keine Feldgrößen, Transportdetails, Messintervalle oder ein technisches BER-Verfahren. Bis zur jeweiligen Umsetzung bleibt die erste Version bei den vereinbarten Platzhaltern.
 
 ## 3. Eigene Interpretationen und Herleitungen — noch nicht vereinbart
 
@@ -93,10 +228,10 @@ Die Knotenanzahl und die gezeichneten Kanten sind nur ein Beispiel. Grün zeigt 
 | Ebene | Bedeutung |
 |---|---|
 | **Hörbare bzw. messbare Nachbarn** | Knoten, von denen ein Gerät Funkpakete empfangen oder mit denen es Messungen durchführen kann. |
-| **Erlaubte bzw. aktive Partner** | Die für den regulären Austausch freigegebenen Beziehungen; hier könnte die N-Grenze gelten. |
+| **Erlaubte bzw. aktive Partner** | Die für den regulären Austausch freigegebenen Beziehungen; höchstens N aktive direkte Partner. |
 | **Routing** | Die Auswahl, über welchen aktiven Partner eine Nachricht ihr Ziel erreichen soll. |
 
-**Herleitung:** Alle Nachbarn zu untersuchen und gleichzeitig nur N Partner zuzulassen ist nur dann eindeutig, wenn geklärt wird, ob Messkontakte ebenfalls als Partner zählen. Ein hörbarer Knoten muss nicht automatisch ein erlaubter Weiterleitungspartner sein.
+**Präzisierung:** Die RSSI-Liste umfasst alle darin erfassten hörbaren Geräte; nur aktive direkte Partner zählen gegen N. Ein hörbarer Knoten ist nicht automatisch ein erlaubter Weiterleitungspartner. Verfahren und Sendeplanung der Erkennung außerhalb bestehender Partnerschaften bleiben auszuarbeiten.
 
 ### Herkunft bleibt beim Weiterleiten erhalten
 
@@ -116,9 +251,9 @@ Die Knotenanzahl und die gezeichneten Kanten sind nur ein Beispiel. Grün zeigt 
 
 ### A. Zunächst eine klare Grundvariante festlegen
 
-**Vorschlag:** N zunächst als **maximale Zahl aktiver direkter Partner pro Knoten** behandeln. Ob der Master dieselbe Grenze hat, ausdrücklich festlegen. Weniger Partner sind zulässig, wenn die physische Nachbarschaft nichts anderes ermöglicht. Eine neue Konfiguration wird nur übernommen, wenn die geforderten Wege zum Master bestehen.
+**Teilweise inzwischen festgelegt:** N ist die maximale Zahl aktiver direkter Partner, mit mindestens einem Partner soweit physikalisch möglich und RSSI als Auswahlkriterium. Ob der Master dieselbe Grenze hat, ist ausdrücklich festzulegen. Eine neue Konfiguration soll nur übernommen werden, wenn die geforderten Wege zum Master bestehen. Nicht gleichzeitig erfüllbare Anforderungen werden als Konflikt gemeldet.
 
-**Vorschlag:** Für den ersten Entwurf zunächst bekannte, erlaubte Verbindungen vermessen und darauf Routen berechnen. Eine zusätzliche Suche nach alternativen Partnern kann als eigener Schritt folgen. So bleiben Routing und Topologieauswahl unterscheidbar.
+**Vorschlag für den Ablauf:** Erfasste RSSI-Kandidaten und aktive Partner getrennt sammeln, Kandidaten für die automatische Auswahl nach RSSI bewerten und anschließend die Routen in der gewählten Topologie festlegen. Die festen Testtopologien prüfen zunächst das Protokoll. Eine Umsetzung, die ausschließlich deren bereits erlaubte Partner meldet, erfüllt die ergänzte vollständige RSSI-Liste noch nicht.
 
 ### B. Messrunden koordinieren
 
@@ -141,6 +276,8 @@ Falls ESP-NOW beibehalten wird, bestätigt dessen MAC-Sendestatus keinen sichere
 ### D. Routingkosten und Topologieauswahl getrennt entwickeln
 
 **Vorschlag für die erste Routingversion:** Latenz als einziges Pfadkriterium verwenden. Eine Mindest-RSSI-Bedingung kann unbrauchbare Kanten ausschließen. Anschließend Dijkstra auf dem zulässigen Graphen ausführen.
+
+**Ergänzung für das bestätigte Lastverteilungsziel:** Eine reine Latenz- oder RSSI-Auswahl genügt für den Flaschenhalstest nicht. Als späterer Ansatz kommen lastabhängige, nichtnegative Kosten und eine schrittweise Verlagerung einzelner Datenströme infrage; nach jeder Verlagerung wird die Last erneut bewertet. Dijkstra allein verteilt konkurrierende Ströme nicht automatisch kapazitätsgerecht und garantiert keine Maximierung des Gesamtdurchsatzes. Das konkrete Verfahren bleibt offen.
 
 **Späterer Vorschlag:** Mehrere Kriterien zunächst auf vergleichbare, nichtnegative Kosten abbilden. Die GUI legt fest, ob ein Kriterium optimiert, nur als Mindestanforderung geprüft oder mit anderen gewichtet wird. Referenzwerte und Gewichte müssen sichtbar sein; fehlende Messwerte dürfen keine besonders guten Kosten erhalten.
 
@@ -263,6 +400,9 @@ JSON ist ein standardisiertes Textformat; CBOR unterstützt ein erweitertes JSON
 | **Topologiekonfiguration** | Backend → Master → Knoten | Topologiekennung, Konfigurationsversion, vorgesehene Nachbarn, Nachbargrenze und erforderliche Weiterleitungswege. Der Master kann daraus die jeweils benötigte Knotenkonfiguration verteilen. |
 | **Knotenstatus und Verbindungstabelle** | Knoten → Master → Backend | Tatsächlich bestätigte Nachbarn, Messwerte, Zustand der Master-Erreichbarkeit und aktiver Konfigurationsstand. |
 | **Netzdarstellung** | Backend → Frontend | Zusammengeführte Knoten und Kanten, Solltopologie, beobachtete Topologie, Messwerte, Aktualität und Erreichbarkeit. |
+| **Zeitreihen für Verfügbarkeit und Nutzdatendurchsatz** | Backend → Frontend | Je Ursprungsknoten zeitbezogener Verfügbarkeitszustand einschließlich unbekannter Zustände, eindeutig am Master empfangene Nutzdatenbytes, Messdauer, Zeitfenster und Datenqualität. Daraus entstehen die beiden gestapelten Flächendiagramme aus Abschnitt 2; konkrete Feldnamen sind noch offen. |
+| **Astmetriken für Durchsatz und BER** | Backend → Frontend | Ursprung, vollständiger zugewiesener Pfad, Konfigurations-/Routingversion, Messfenster und Stationswerte. Je Station TX-/RX-Zuordnung und Nutzdatenzähler; je Empfangshop bei verfügbarer BER-Erfassung Fehler- und Vergleichsbitzahl sowie Empfangsebene. |
+| **Verbindungsstabilität** | Linkzustandsmeldungen → Backend; Auswertung → Frontend | Zeitbezogene bestätigte Kontaktverluste und Wiederherstellungen, bekannte Beobachtungsdauer, Ausfalldauer und Datenqualität. Konkrete Felder und Kostenabbildung sind noch festzulegen. |
 | **Einstellungen und Ereignisse** | Frontend → Backend → Netz | Sendeleistung und Zufallsbereich, N, Messintervalle sowie konfigurierte reale oder simulierte Ereignisse. |
 | **Pilotsequenz** | Knoten → freigegebene Nachbarn | Bekanntes Bitmuster mit Musterkennung bzw. Seed, Länge, Sequenznummer und Konfigurationszuordnung. |
 | **Bestätigungen** | Zwischen beteiligten Komponenten | Empfang, Prüfung und tatsächlicher Erfolg einer Aktion; diese Zustände dürfen nicht gleichgesetzt werden. |
@@ -296,7 +436,7 @@ Die folgenden Angaben gehören abhängig vom Nachrichtentyp zum gemeinsamen Kopf
 |---|---|
 | `schema_version`, `type` | Version des Nachrichtenprotokolls und Nachrichtentyp. |
 | `source_id`, `boot_id`, `sequence` | Ursprungsknoten, eindeutige Startsitzung und Sequenznummer innerhalb dieser Sitzung. Gemeinsam identifizieren sie eine Nachricht auch über Neustarts hinweg. |
-| `destination_id`, `hop_limit` | Endziel und Begrenzung der Weiterleitung bei Nachrichten über mehrere Sprünge. Jeder Weiterleiter reduziert das verbleibende Hoplimit. |
+| `destination_id`, `hop_limit` | Endziel und unabhängiges Schleifenschutzbudget einer einzelnen Nachricht. Jeder Weiterleiter reduziert das Budget. Kein Bezug zur Nachbargrenze N und keine Vorgabe der Netzkettenlänge. |
 | `reply_to` bzw. `transaction_id` | Bezug einer Antwort auf eine konkrete Nachricht bzw. einen mehrstufigen Konfigurationsvorgang. |
 | `topology_id`, `config_version` | Kennung der Topologie und Version der zugehörigen Konfiguration. Die Protokollversion ist davon unabhängig. |
 | `fallback_topology_id`, `fallback_config_version` | Separater Stand des lokal gespeicherten Rückfallziels, insbesondere im Statusbericht. |
@@ -323,10 +463,10 @@ Die JSON-Darstellung veranschaulicht den Inhalt auf der seriellen Schnittstelle.
   "config_version": 3,
   "measurement_round": 18,
   "window_ms": 5000,
-  "neighbors": [
+  "link_status": [{"neighbor_id": "A", "state": "confirmed"}],
+  "link_measurements": [
     {
       "neighbor_id": "A",
-      "state": "confirmed",
       "rx_rssi_mean_dbm": -67,
       "rtt_median_us": 8400,
       "rtt_samples": 94,
@@ -349,20 +489,23 @@ Das bekannte Bitmuster wird im Funkpaket als **rohe Bytefolge** übertragen; CBO
 
 | Punkt | Warum er noch offen ist |
 |---|---|
-| **Nachbargrenze N** | Höchstens N Nachbarn pro Knoten ist festgelegt. Noch offen sind die Zählweise gerichteter Kontakte, ein globaler oder individueller Grenzwert und eine mögliche Sonderregel für den Master. |
+| **Nachbargrenze N und Mindestanbindung** | Mindestens ein Partner soweit physikalisch möglich, höchstens N direkte aktive Partner und RSSI als Auswahlkriterium sind festgelegt. Noch offen sind Zählweise, globaler/individueller Grenzwert, Sonderregel für den Master und die verbindliche Behandlung nicht gleichzeitig erfüllbarer Mindestanbindung und Kapazitätsgrenzen. |
 | **Erreichbarkeit bei kleinem N** | Manche Grenzen erlauben keine zusammenhängende Topologie. Bei gegenseitigen Verbindungen und maximal einem Partner pro Knoten lässt sich beispielsweise kein zusammenhängendes Netz mit mehr als zwei Knoten aufbauen. |
-| **Alle Nachbarn messen, nur N Partner nutzen** | Es fehlt die Regel, ob Messkontakte außerhalb der aktiven Partner erlaubt sind und ob bislang unbekannte Nachbarn überhaupt entdeckt werden sollen. |
+| **Alle RSSI-Einträge melden, nur N Partner nutzen** | Die vollständige vorhandene RSSI-Liste einschließlich nicht aktiver Kandidaten wird gemeldet und darf mehr als N Einträge enthalten. Erkennungs-/Messverfahren, Aktualitätsgrenzen und zusätzliche Funklast sind noch festzulegen. |
 | **Starttopologie und Master-Auftrag** | Ein festes Startnetz ist vereinbart. Es braucht noch ein Verfahren, mit dem die Knoten dessen Nachbarschaften ohne bereits funktionierenden Masterpfad aufbauen und bestätigen. |
 | **Routenänderung und N-Grenze** | Während eines Wechsels können alte und neue Partner zusammen mehr als N ergeben. Es fehlt die Entscheidung zwischen vorübergehender Ausnahme und einem Wechsel, der die Grenze durchgehend einhält. |
-| **Vorgegebene Partner und spätere Optimierung** | Version 1 wechselt zwischen zwei vollständigen Topologien. Später soll das Backend Topologien aus Verbindungstabellen erzeugen. Die Freigabe von Messkontakten zu zusätzlichen Kandidaten bleibt zu entscheiden. |
-| **„Bestes Netz“ und Dijkstra** | Offen sind Ziel, Kostenmodell und Nebenbedingungen: kürzeste Pfade, geringe Maximallatenz, hohe Erreichbarkeit, faire Lastverteilung oder etwas anderes. |
+| **Feste Testtopologien und RSSI-Netz** | Zwei gespeicherte Testtopologien bleiben wählbar; ein eigener RSSI-Modus bildet Partner automatisch. Die zentrale, gegenseitig kapazitätsgeprüfte Aktivierung und die Prioritäten bei Zielkonflikten brauchen ein verbindliches Verfahren. |
+| **„Bestes Netz“ und Dijkstra** | Die Kriterienübersicht umfasst RTT, RSSI, Zustellquote, Verbindungsstabilität, Goodput, Lastverteilung und später messbare BER. Offen bleiben Zielfunktion, Prioritäten, Gewichte und Kostenmodell; Topologieauswahl und anschließende Pfadberechnung sind getrennte Aufgaben. |
+| **Verbindungsstabilität** | Die Ableitung aus der Ausfallrate ist bestätigt. Ausfallerkennung, Beobachtungsfenster, Mindestbeobachtung, Wiederherstellungsstatistik und Umrechnung in Bewertungskosten sind noch festzulegen. |
 | **Rückweg vom Master** | Ein funktionierender Berichtsweg zum Master garantiert keine erfolgreiche Verteilung von Befehlen in Gegenrichtung. Beide Richtungen müssen berücksichtigt werden. |
-| **Verbindungsstärke „in dB“** | RSSI, Dämpfung und ein selbst definierter Qualitätswert sind verschiedene Größen. Bezeichnung, Einheit und Messrichtung fehlen. |
-| **„Mit ID signiert“** | Eine Herkunftsangabe und eine kryptografische Signatur erfüllen unterschiedliche Aufgaben. Die gewünschte Bedeutung ist noch nicht festgelegt. |
+| **RSSI-Auswertung** | Empfangspegel in dBm und die getrennte Erfassung beider Richtungen sind festgehalten. Mindestpegel, Aggregation über Messfenster und die gemeinsame Bewertung beider Richtungen bleiben festzulegen; Dämpfung in dB ist eine andere Größe. |
+| **Authentifizierung** | Die Knoten-ID bezeichnet die Herkunft und ist keine kryptografische Signatur. Ob zusätzliche Authentifizierung benötigt wird und wie gegebenenfalls Schlüssel und authentifizierte Inhalte verwaltet werden, bleibt offen. |
 | **RTT-Auswertung** | RTT ist festgelegt. Noch offen sind Paketgröße, Timeout, Stichprobenumfang und die getrennte Anzeige direkter Nachbar-RTT und der RTT zum Master über mehrere Sprünge. |
 | **Zufällige Leistung** | Bereich, unterstützte Stufen, Verteilung, zeitlicher Verlauf und Verhalten während einer Messrunde fehlen. Außerdem ist offen, ob der Master ebenfalls schwanken darf. |
 | **Dynamischer physischer Betrieb** | Bewegungsabläufe, mobile Stromversorgung, Lastprofile, Ausfall-/Rückkehrpläne und lokale Ereignisausführung bei fehlendem Masterpfad sind festzulegen. Vorversuche müssen zeigen, ob reduzierte Sendeleistung auf dem verfügbaren Raum tatsächlich schwache bzw. ausfallende Links erzeugt oder zusätzliche Dämpfung nötig ist. Siehe [Effektübersicht und Betriebsvorschläge](PHYSISCHER_NETZBETRIEB_UND_EFFEKTE.md). |
+| **Lastverteilung und Masterkapazität** | Höherer Gesamtnutzdatendurchsatz durch Entlastung gut angebundener Flaschenhälse ist als Ziel ergänzt. Offen sind Auslastungsmeldungen, Umschaltschwellen, Stabilisierung und konkrete Kapazitätsreserven des Masters einschließlich Funk- und Backend-Anbindung. Der Nachweis braucht eine echte bzw. ereignisbasiert simulierte Goodput-Messung; RSSI allein reicht nicht. |
 | **Durchsatz und BER** | Periodische Pilotsequenz mit im Frontend variablem Intervall ist für BER festgehalten. Empfangsebene, Zugriff auf fehlerhafte Bits, Sequenzlänge und Auswertefenster bleiben offen. Durchsatzmessung und spätere Pfadbewertung sind ebenfalls zu konkretisieren. |
+| **Bestätigte Frontend-Diagramme** | Zeitliche Verfügbarkeit und Nutzdatendurchsatz sowie Ast-Balken für Durchsatz und BER sind als Darstellung aufgenommen. Konkrete Zeitfenster, Aktualisierung, Datenverträge und Erfassung der Stationsmetriken folgen; nicht verfügbare Werte bleiben als solche erkennbar. |
 | **Wiederverbindung und Freigabe** | Abschnitt J schlägt die Beschränkung auf Nachbarn der gültigen Topologie vor. Ausfallfristen, Wiederholungszeiten und der Umgang mit Masterverlust bei noch bestehenden lokalen Kontakten müssen beschlossen werden. |
 | **Rückfall aller Knoten** | Version 1 nutzt eine fest gespeicherte Starttopologie als statisches Rückfallziel. Die Auslöser und Fristen sind noch festzulegen; Abschnitt J enthält einen Vorschlag für abgetrennte Knoten. Exakte Gleichzeitigkeit und physische Wiederherstellung sind dadurch nicht garantiert. |
 | **Spätere periodische Wahl des Rückfallziels** | Die „beste“ Topologie soll regelmäßig als Rückfallziel bestimmt werden. Kriterien, Kandidatenmenge, Bewertungsintervall und zulässiges Alter der Messwerte sind offen. Verteilung und gemeinsame Bestätigung einer neuen Rückfallversion sind in Abschnitt J vorgeschlagen. |

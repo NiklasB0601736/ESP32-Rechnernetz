@@ -2,9 +2,33 @@
 
 Stand: 24.11.2026. Grundlage: [NETZKONZEPT.md](NETZKONZEPT.md), insbesondere Abschnitt 5.
 
-Dieses Dokument beschreibt, welche Komponenten welche Daten austauschen und wie eine spätere Simulation die übrigen Netzknoten gegenüber dem Master vertreten kann. Es implementiert noch keinen Simulator und keine Firmware.
+**Ausführbare Version 1:** Der erste PC-Aufbau ist jetzt in [KONZEPT_VERSION_1.md](KONZEPT_VERSION_1.md) konkretisiert und unter den drei gleichrangigen Ordnern `frontend/`, `backend/` und `simulated_network/` umgesetzt. Er enthält zehn virtuelle Netzknoten und einen Software-Master, zwei feste Solltopologien mit je zwei bis drei Nachbarn pro Gerät sowie vollständigen Datagrammverkehr des beschriebenen V1-Profils. Der Browser nutzt HTTP/JSON; Master und Netz verwenden einen virtuellen CBOR-Adapter innerhalb desselben Prozesses. Ein realer serieller Adapter ist in V1 nicht erforderlich.
+
+Für V1 gelten insbesondere die dort festgelegten Intervalle, festen Hopwege, Größenlimits und der gemeinsame virtuelle Konfigurationswechsel. Die folgenden offenen Schema- und Hardwarefragen bleiben der allgemeine Entwurfsrahmen. Die idealisiert im Simulator erfasste Pilot-BER ist ausdrücklich ein Simulationsergebnis und ersetzt nicht das weiterhin offene reale Funkmessverfahren.
+
+Dieses Dokument beschreibt den allgemeinen Schnittstellenentwurf und die Vorbereitung des späteren Hardwareadapters. Die erste PC-Netzsimulation ist inzwischen unter `simulated_network/` implementiert; ihre konkreten Parameter und Grenzen stehen in [KONZEPT_VERSION_1.md](KONZEPT_VERSION_1.md). Firmware und reale Funkanbindung folgen später.
+
+### Konkretes Simulationsprofil für Version 1
+
+| Bereich | Umsetzung |
+|---|---|
+| Teilnehmer | Zehn virtuelle ESP32 K1–K10 und zusätzlich Software-Master M0 |
+| Topologien | Zwei gespeicherte zusammenhängende Graphen A/B, alle Geräte einschließlich M0 mit zwei bis drei direkten Nachbarn; A als statisches Rückfallziel |
+| Virtuelle Entfernung | Gespeicherte Knotenkoordinaten und Linkabstände; abstandsabhängiger Empfangspegel, Verzögerung und Bitfehlerwahrscheinlichkeit mit kleinen Schwankungen |
+| Datenverkehr | Einzelne CBOR-Fragmente bis 250 Byte, Hop-ACKs, begrenzte Wiederholungen, Weiterleitung, Duplikatbehandlung und begrenzte Warteschlangen |
+| Messung | Tatsächlich simulierte PING/PONG-Zeiten, Empfangspegel und Zähler, bekannte Pilotbytes mit virtuellem Bitvergleich; keine Zufallswerte im Browser |
+| Berichte | Knoten erzeugen eigene Berichte, die über gültige Hops zum Master gelangen; JSON-Umsetzung am Gateway und vollständiger HTTP-/JSON-Zustand zum Frontend |
+| Steuerung | Einstellungen als Master-Netznachrichten; externe Ausfallereignisse als Szenarioeingriffe. Konfigurationsvorbereitung, Zustellung, virtuelle Aktivierung, Nachbarschaftsbestätigung und Ergebnismeldung bleiben getrennt. |
+| Reproduzierbarkeit | Seed und virtuelle Ereigniszeit; Pause, Geschwindigkeit, Einzelschritt und Neustart |
+| Frontend | Elf Geräte, zwei Topologien, Auswertungstabs, konfigurierte Stationspfade und vollständige Astmetriken; Verkehr und Fehler nachvollziehbar protokolliert |
+
+Die bisher diskutierten automatischen RSSI-/Mehrkriterienverfahren sind kein zusätzlicher V1-Betriebsmodus. Sie bleiben spätere Ausbaustufen; der historische Browserprototyp kann sie weiterhin als Vergleichsentwurf enthalten.
 
 **Status der Aussagen:** JSON an den PC-Schnittstellen, CBOR im Netz, zwei vollständige Testtopologien und die grundsätzlichen Nachrichtenfamilien sind aus dem Netzkonzept übernommen. Konkrete Feldnamen, zusätzliche Nachrichtentypen, Transportadapter, Testnetze und Zahlenwerte in diesem Dokument sind **Entwurfsvorschläge**. Sie ergänzen das Konzept, ohne dessen offene Entscheidungen als bereits beschlossen zu behandeln. Ein endgültiges maschinenlesbares Schema und ein bytegenaues Funkformat folgen vor der Implementierung.
+
+**Inzwischen festgelegt:** Der Master wird zunächst als PC-Software ausgeführt. Für das automatische RSSI-Netz gilt mindestens ein direkter Partner, solange physikalisch möglich, und höchstens N direkte aktive Partner mit Bevorzugung der stärksten RSSI-Kandidaten. Zwei feste Topologien bleiben zusätzlich wählbare Testszenarien. N begrenzt weder Kettenlänge noch RSSI-Listengröße. Siehe insbesondere Abschnitt 4.9.
+
+**Zuständigkeit und Messumfang:** Das Backend berechnet die Topologie, der Master verteilt Partner und Routen. Die ESP32 wählen keine eigenen Nachbarn aus ihren Messlisten. Sie melden für alle erfassten Geräte RSSI und weitere Metriken, insbesondere RTT und Zustellzähler, soweit messbar. Dafür heißt die Messliste jetzt `link_measurements`. `active_neighbors` entfällt als separates Pflichtfeld; beobachteter Verbindungsstatus ist eine eigene optionale Rückmeldung, keine lokale Auswahl.
 
 ## 1. Gesamtüberblick
 
@@ -32,6 +56,8 @@ Der Master ist selbst ein Netzknoten und zugleich das Gateway zum Backend. Der S
 
 **Drei unterschiedliche Dinge:** JSON/CBOR bestimmen die Kodierung. Seriell, HTTP oder Funk bestimmen den Transport. Versionen, Bestätigungen, Weiterleitung und Fehlerbehandlung bestimmen das Anwendungsprotokoll. CBOR übernimmt weder Routing noch Zustellgarantien.
 
+**Erster Aufbau auf dem PC:** Backend ↔ Software-Master ↔ virtueller CBOR-Datagrammadapter ↔ simulierte Netzknoten. Die serielle Strecke in der Grafik ist der spätere Hardwaretransport. Für die beiden PC-Komponenten kann derselbe JSON-Zeilenvertrag zunächst über eine lokale Prozessverbindung laufen; es wird dafür kein ESP32 und kein physischer COM-Port benötigt. Die genaue Prozessverbindung ist noch festzulegen.
+
 Im vorhandenen [Frontend-Prototyp](frontend/esp32_netz_frontend_v8.html) werden Werte und Topologien bereits lokal in JavaScript berechnet. Diese Darstellung ist noch keine Implementierung der hier beschriebenen Backend- oder Master-Schnittstelle. Für den Simulator sollten insbesondere künstliche BER- und Durchsatzwerte daraus nicht ungeprüft als Messwerte übernommen werden.
 
 ## 2. Frontend ↔ Backend
@@ -44,6 +70,13 @@ Im vorhandenen [Frontend-Prototyp](frontend/esp32_netz_frontend_v8.html) werden 
 | Ereignis | Frontend → Backend | Ereignis-ID, Ziel, Art, Parameter, Ausführungszeit und Kennzeichnung `real`/`simulated` | Auftrag angenommen, ausgeführt oder abgelehnt |
 | Netzabbild | Backend → Frontend | Zustandrevision, Knoten, Sollkanten, beobachtete gerichtete Kanten, Messfenster, Alter und Datenherkunft | Frontend zeichnet den vom Backend gelieferten Zustand. |
 | Vorgangsstatus | Backend → Frontend | `request_id`, `transaction_id`, Zustand, betroffene Knoten, Fehler | Anzeige von Vorbereitung, Aktivierung und Ergebnis |
+| Zeitreihen für Verfügbarkeit und Nutzdatendurchsatz | Backend → Frontend | Knoten-ID, Zeit-/Messfenster, Verfügbarkeitszustand einschließlich unbekannter Zustände, Nutzdatenbytes am Master, Messdauer und Datenqualität | Zwei bestätigte gestapelte Flächendiagramme; Knotenfarben bleiben identisch, Weiterleitung wird nicht mehrfach gezählt. |
+| Astmetriken für Durchsatz und BER | Backend → Frontend | Ursprung, geordnete Stationen bis zum Master, Konfigurations-/Routingversion und Messfenster; Stationswerte mit TX-/RX-Rolle, Nutzdatenzählern und bei verfügbarer BER Fehler-/Vergleichsbitzählern sowie Empfangsebene | Bestätigte Balkenansichten mit getrennten Skalen; BER pro eingehendem Hop, beim Endknoten ohne eingehenden Hop nicht verfügbar. |
+| Verbindungsstabilität | Linkzustandsmeldungen → Backend; Auswertung → Frontend | Bestätigte Kontaktverluste/-wiederherstellungen, bekannte Beobachtungsdauer und Ausfallzeiten; konkrete Felder und Zeitbezüge noch offen | Zusätzliches Auswahlkriterium aus der Ausfallrate; Ausfalldefinition, Bewertung und Gewichtung noch festzulegen. |
+
+Die Darstellungsanforderungen einschließlich der bestätigten Grafiken stehen in [Netzkonzept, Abschnitt 2](NETZKONZEPT.md#2-grafische-übersicht); die [Kriterienübersicht](NETZKONZEPT.md#bestätigte-kriterien-und-auswertungsziele) trennt Ziele von offenen Bewertungsverfahren. Die hier ergänzten Datenobjekte sind ein Schnittstellenentwurf, kein endgültiges Schema. Durchsatz und BER bleiben bis zur belastbaren Erfassung nicht verfügbar; die Illustrationen sind keine Messdaten.
+
+**Darstellungswechsel über Tabs:** Gesamtgoodput, Verfügbarkeit/Nutzdaten, Astvergleich und Linkmetriken werden im gemeinsamen unteren Diagrammbereich über eine Tab-Leiste gewählt; siehe [Tab-Anforderung im Netzkonzept](NETZKONZEPT.md#frontend-unterer-diagrammbereich-mit-tabs). Der aktive Tab ist lokaler Frontend-Zustand. Sein Wechsel löst keinen Mess- oder Konfigurationsbefehl aus; die laufende Datenerfassung und vorhandenen Historien bleiben unabhängig von der sichtbaren Ansicht erhalten.
 
 Vorschlag: Das Backend erzeugt einen versionierten vollständigen Zustand. Bei Verbindungsaufbau oder nach einer Unterbrechung lädt das Frontend diesen Zustand neu. Falls später nur Änderungen übertragen werden, brauchen diese eine Bezugsrevision und eine Möglichkeit zur erneuten vollständigen Synchronisierung.
 
@@ -106,7 +139,7 @@ Die folgenden Felder sind ein lesbarer Schemaentwurf, kein festgelegtes Speicher
 | `boot_id` | begrenzter Text | Neue, praktisch eindeutige Startsitzung je Neustart, auch beim Master |
 | `sequence` | nichtnegative Ganzzahl | Innerhalb einer Startsitzung eindeutig; Überlauf vorab regeln |
 | `destination_id` | begrenzter Text | Logisches Endziel; Verteilung an mehrere Ziele zunächst über getrennte Unicast-Aufträge vorschlagen |
-| `hop_limit` | kleine positive Ganzzahl bei Erzeugung | Verbleibendes Weiterleitungsbudget; kein unbeschränktes Kreisen |
+| `hop_limit` | kleine positive Ganzzahl bei Erzeugung | Schleifenschutzbudget für diese Nachricht; unabhängig von N, keine Grenze der zulässigen Netzkettenlänge |
 | `reply_to` | Objekt oder `null` | Bezug auf `{source_id, boot_id, sequence}` der auslösenden Nachricht |
 | `transaction_id` | Text oder `null` | Bezug auf einen mehrstufigen Vorgang, etwa einen Konfigurationswechsel |
 | `topology_id`, `config_version` | Text und Ganzzahl | Konfiguration, auf die sich die Nachricht bezieht |
@@ -115,6 +148,8 @@ Die folgenden Felder sind ein lesbarer Schemaentwurf, kein festgelegtes Speicher
 Eine Wiederholung derselben Nachricht behält ihre Identität. Eine Antwort bekommt die Identität ihres eigenen Erzeugers und verweist über `reply_to` auf den Auftrag. Ein neuer fachlicher Auftrag erhält eine neue Identität. `transaction_id` allein ersetzt die Identität einzelner Nachrichten nicht.
 
 Beim Weiterleiten bleiben Ursprung, Identität und Messinhalt erhalten; das verbleibende Hopbudget wird reduziert. Vorgeschlagene Regel: Ein Empfänger verarbeitet an ihn adressierte Pakete, wenn das eingegangene Budget mindestens 1 ist. Ein Zwischenknoten leitet nur bei einem Budget größer 1 weiter und zieht vor dem Weitersenden 1 ab. Das genaue Headerlayout kann Hopinformationen später vom unveränderten Ursprungsinhalt trennen.
+
+Beispiel: Bei N = 2 ist `M–A–B–C–D` zulässig, obwohl D vier Übertragungen vom Master entfernt ist. Das Paketbudget muss solche gültigen Wege zulassen; es wird ausdrücklich nicht auf N gesetzt. Ein Startwert entsprechend der registrierten Knotenzahl lässt einfache Pfade dieser festen Knotengruppe zu und begrenzt fehlerhafte Schleifen. Die konkrete Budgetverwaltung bei wechselnder Knotenzahl bleibt Teil des Protokollentwurfs.
 
 ### 4.3 Welche Nachrichten zum Master gelangen
 
@@ -162,14 +197,16 @@ Diese Namen sind neu. Die Rollen können später auch durch eine Erweiterung bes
 | Zeitbezug | `measurement_round`, `window_start_uptime_ms`, `window_ms`, `report_uptime_ms` | Lokales Messfenster und Erzeugungszeit innerhalb derselben Startsitzung |
 | Eigene Leistung | `tx_power_config_dbm`, `tx_power_mode` | Angewendete Leistungseinstellung, keine extern gemessene abgestrahlte Leistung |
 | Pfadzustand | `master_reachability`, Alter der letzten erfolgreichen Prüfung | Beispielsweise `confirmed`, `unreachable` oder `unknown` |
-| Beobachtete Nachbarn | `neighbors` | Bestätigte/ausgefallene Kontakte mit separaten Messdaten; leere Liste ist ein gültiger Bericht |
+| Optionaler Verbindungsstatus | `link_status` | Beobachtete Bestätigung/Ausfall zugewiesener Kontakte; dient dem Soll-/Ist-Abgleich, keiner lokalen Auswahl |
+| Vollständige Verbindungsmessliste | `link_measurements` | Alle erfassten ESP32 mit RSSI, RTT, Zustellzählern und Aktualität; unabhängig von zugewiesenen Partnerschaften, darf mehr als N Einträge enthalten |
+| Masterrichtung | `next_hop_to_master` | Aus der zugewiesenen Routingtabelle; nächster Hop oder `null`, wenn Master bzw. kein gültiger Pfad |
 | Spätere Größen | `goodput_bps`, `ber` | In Version 1 ausdrücklich `null` |
 
-Je Nachbareintrag:
+Je Eintrag in `link_measurements`:
 
 | Feld | Einheit/Typ | Auslegung |
 |---|---|---|
-| `neighbor_id`, `state` | ID, Zustand | Zustand der von diesem Knoten beobachteten Nachbarschaft |
+| `neighbor_id` | ID | Gemessenes Gegenüber; ist dadurch noch kein zugewiesener Betriebspartner |
 | `rx_rssi_mean_dbm`, `rx_rssi_samples` | dBm, Anzahl | Mittelwert der beim berichtenden Knoten empfangenen Prüfpakete dieses Nachbarn |
 | `peer_tx_power_config_dbm` | dBm oder `null` | Leistungseinstellung des Nachbarn während dieses Empfangsfensters, soweit bekannt |
 | `rx_planned` | Anzahl | Laut Messplan erwartete Prüfpakete; getrennt von tatsächlich gesendeten Paketen |
@@ -178,11 +215,16 @@ Je Nachbareintrag:
 | `probe_tx_unique` | Anzahl | Eigene tatsächlich gesendete eindeutige Prüfpakete in Gegenrichtung; keine Empfangsbestätigung |
 | `rtt_attempts`, `rtt_success`, `rtt_timeouts` | Anzahlen | Eigene vollständige `PING`/`PONG`-Versuche; erfolgreiche und abgelaufene Versuche getrennt |
 | `rtt_median_us`, `rtt_p95_us`, `rtt_samples` | µs, Anzahl | Statistik der erfolgreich abgeschlossenen RTT-Versuche; keine Einweglatenz |
+| `rtt_status` | festgelegter Textwert | Beispielsweise `available`, `not_scheduled`, `no_reply`; unbekannte RTT nicht als 0 ausgeben |
 | `goodput_bps`, `ber` | Zahl oder `null` | Linkbezogene spätere Größen; in Version 1 `null` |
 
 Zustellquote = `rx_unique / rx_expected`, sofern der Nenner bekannt und größer 0 ist. Bei Nenner 0 oder unbekannt gibt es keinen Prozentwert. Geplante 100 Pakete bei tatsächlich nur 80 Sendungen dürfen nicht als 20 verlorene Pakete gezählt werden. Ein fehlendes Echo beweist ebenfalls keinen Verlust des Hinwegs.
 
 RTT-Statistik und RSSI-Stichproben können unterschiedliche Anzahlen haben, da hier getrennte `PING`- und `PROBE`-Ströme vorgeschlagen werden. Bei abgeschlossenen RTT-Fenstern gilt `rtt_attempts = rtt_success + rtt_timeouts` und `rtt_samples = rtt_success`. Wird ein Fenster abgebrochen, müssen ausstehende/abgebrochene Versuche zusätzlich ausgewiesen werden.
+
+**Messung vor der Topologieentscheidung:** Der Master plant Messkontakte auch zwischen erreichbaren Geräten, die noch keine aktiven Betriebspartner sind. Ein solcher Auftrag erlaubt `PING`/`PONG` und Prüfpakete für das Messfenster, ohne reguläre Weiterleitung über diese Kante freizugeben. N begrenzt die vom Backend ausgewählten aktiven Betriebspartner, nicht diese Kandidatenliste. Ein ESP32 meldet alle erfassten Gegenüber und darf sie nicht vorab auf seine vermeintlich besten N reduzieren. Welche vollständige Topologie daraus entsteht, entscheidet das Backend anhand von RSSI, RTT, Zustellquote und späteren weiteren Kriterien.
+
+RTT wird am Initiator durch Zuordnung von `PING` und `PONG` gemessen: lokale Empfangszeit minus lokale Sendezeit. Der Wert enthält Hinweg, Antwortverarbeitung und Rückweg. Eine RTT zum direkten Gegenüber wird getrennt von einer RTT über mehrere Hops zum Master geführt. Ist ein Gerät nur einseitig hörbar, kann RSSI vorhanden sein, während RTT unbekannt bleibt. Nicht geplante Messung und erfolglos versuchte Messung erhalten unterschiedliche Zustände; fehlende RTT darf kein Grund sein, den vorhandenen RSSI-Eintrag wegzulassen.
 
 Lokale Laufzeiten verschiedener Knoten bilden keine gemeinsame Uhr. Der Master ergänzt seinen Empfangszeitpunkt. Daraus entsteht ohne Synchronisierung keine exakte Einweglaufzeit oder globale Messzeit. Für die Anzeige sind lokale Messdauer, Zeit zwischen Fensterende und Berichtserzeugung sowie Alter seit Gatewayempfang getrennt nutzbar; unbekannte Transportalter bleiben unbekannt.
 
@@ -211,10 +253,11 @@ Das folgende Objekt zeigt den **seriellen JSON-Ausgang des Masters**. Im Netz wi
   "tx_power_config_dbm": 10,
   "master_reachability": "confirmed",
   "master_check_age_ms": 300,
-  "neighbors": [
+  "link_status": [{"neighbor_id": "B", "state": "confirmed"}],
+  "next_hop_to_master": "B",
+  "link_measurements": [
     {
       "neighbor_id": "B",
-      "state": "confirmed",
       "peer_tx_power_config_dbm": 14,
       "rx_rssi_mean_dbm": -67,
       "rx_rssi_samples": 96,
@@ -230,6 +273,24 @@ Das folgende Objekt zeigt den **seriellen JSON-Ausgang des Masters**. Im Netz wi
       "rtt_median_us": 8400,
       "rtt_p95_us": 14300,
       "rtt_samples": 94,
+      "rtt_status": "available",
+      "goodput_bps": null,
+      "ber": null
+    },
+    {
+      "neighbor_id": "C",
+      "rx_rssi_mean_dbm": -79,
+      "rx_rssi_samples": 12,
+      "last_seen_age_ms": 250,
+      "rx_expected": null,
+      "rx_unique": 12,
+      "rtt_attempts": 0,
+      "rtt_success": 0,
+      "rtt_timeouts": 0,
+      "rtt_median_us": null,
+      "rtt_p95_us": null,
+      "rtt_samples": 0,
+      "rtt_status": "not_scheduled",
       "goodput_bps": null,
       "ber": null
     }
@@ -303,9 +364,114 @@ Für den ersten Entwurf bietet sich Endpunkt-Reassemblierung an: Zwischenknoten 
 
 Der Master verarbeitet anschließend: empfangen → Größe/Header prüfen → Fragmente und Duplikate behandeln → CBOR dekodieren → Nachrichtenschema prüfen → Ursprung und Ziel prüfen → Gatewaymetadaten ergänzen → seriell weitergeben. Nachrichten an andere Ziele werden über den Router behandelt. Sender-/Empfangsadapter sollen begrenzte Warteschlangen besitzen; bei Überlast sind Abwürfe/Zähler sichtbar statt stillschweigend unbegrenzter Pufferung.
 
+### 4.9 RSSI-Liste, Nachbarn und Berichtskette
+
+Der Inhalt „eigene ID plus Verbindungsmessliste plus bekannte Richtung zum Master“ entspricht dem Konzept. Die frühere Bezeichnung `rssi_neighbors` wird durch `link_measurements` ersetzt, weil dieselbe Liste auch RTT und Zustellzähler enthalten soll. Drei Rollen bleiben getrennt:
+
+| Struktur | Kennt der Knoten? | Bedeutung |
+|---|---|---|
+| Vollständige lokale Messliste | Knoten misst und meldet | Alle erfassten Geräte mit RSSI und weiteren verfügbaren Metriken, auch vor einer Partnerzuweisung |
+| Aktive direkte Partner | Backend wählt, Master verteilt, Knoten bestätigt Zustand | Mindestens einer soweit möglich, höchstens N; keine lokale Top-N-Auswahl im ESP32 |
+| Routing zum Master | Backend legt fest, Master verteilt | Der Knoten nutzt den zugewiesenen nächsten Hop, solange dessen Weg gültig ist. |
+
+Ein stärker empfangener Nachbar liegt nicht automatisch „in Richtung Master“. Diese Eigenschaft ergibt sich aus einer bekannten Route. Mehrere als masterwärts markierte Nachbarn benötigen eine schleifenfreie Auswahlregel, beispielsweise einen strikt sinkenden, unter derselben Konfigurationsversion vergebenen Rang. Ein beliebiger Nachbar darf nicht allein wegen seines RSSI als Masterroute dienen. Für den Anfang genügt ein expliziter `next_hop_to_master`; Sicherungswege sind eine spätere Erweiterung.
+
+**Vorschlag für einen einzelnen Ursprungsbericht** ohne redundante aktive Partnerliste; weitere Felder aus Abschnitt 4.6 können hinzukommen:
+
+```json
+{
+  "schema_version": 1,
+  "type": "NODE_REPORT",
+  "source_id": "C",
+  "boot_id": "C-start-1",
+  "sequence": 12,
+  "destination_id": "M",
+  "topology_id": "RSSI",
+  "config_version": 4,
+  "measurement_round": 7,
+  "is_master": false,
+  "link_measurements": [
+    {
+      "neighbor_id": "A",
+      "rx_rssi_mean_dbm": -52,
+      "rx_rssi_samples": 20,
+      "last_seen_age_ms": 100,
+      "rx_expected": 20,
+      "rx_unique": 20,
+      "rtt_median_us": 8400,
+      "rtt_p95_us": 14300,
+      "rtt_samples": 18,
+      "rtt_attempts": 20,
+      "rtt_success": 18,
+      "rtt_timeouts": 2,
+      "rtt_status": "available",
+      "goodput_bps": null,
+      "ber": null
+    },
+    {
+      "neighbor_id": "B",
+      "rx_rssi_mean_dbm": -65,
+      "rx_rssi_samples": 18,
+      "last_seen_age_ms": 150,
+      "rx_expected": 20,
+      "rx_unique": 18,
+      "rtt_median_us": 11000,
+      "rtt_p95_us": 18000,
+      "rtt_samples": 16,
+      "rtt_attempts": 20,
+      "rtt_success": 16,
+      "rtt_timeouts": 4,
+      "rtt_status": "available",
+      "goodput_bps": null,
+      "ber": null
+    },
+    {
+      "neighbor_id": "D",
+      "rx_rssi_mean_dbm": -78,
+      "rx_rssi_samples": 8,
+      "last_seen_age_ms": 400,
+      "rx_expected": null,
+      "rx_unique": 8,
+      "rtt_median_us": null,
+      "rtt_p95_us": null,
+      "rtt_samples": 0,
+      "rtt_attempts": 0,
+      "rtt_success": 0,
+      "rtt_timeouts": 0,
+      "rtt_status": "not_scheduled",
+      "goodput_bps": null,
+      "ber": null
+    }
+  ],
+  "next_hop_to_master": "A"
+}
+```
+
+Hier kann N = 2 sein, obwohl drei Geräte gemeldet werden. Die RSSI-Werte beschreiben Empfang von A, B und D **bei C**; die RTT-Werte beschreiben jeweils `C → Gegenüber → C`. D wurde bisher nur empfangen und hat noch keine geplante RTT-Messung. Welche Geräte später Partner werden, ergibt sich nicht aus diesem Bericht, sondern aus der zentralen Topologieentscheidung. Für die Zustellzähler wird in diesem Beispiel eine passende Senderzusammenfassung vorausgesetzt. `is_master` bezeichnet die Netzrolle; der Berichtsursprung steht unabhängig davon in `source_id`.
+
+Die Darstellung ist der fachliche Bericht, kein vollständiges Funkdatagramm. Hopbudget und gegebenenfalls Fragmentinformationen werden beim Verpacken ergänzt. Der ESP32 wendet keine N-Grenze auf die Messliste an. Für einen isolierten Knoten ist `next_hop_to_master = null` gültig; seinen Bericht kann er erst bei wieder bestehendem Weg zustellen. Für den Master ist das Feld ebenfalls `null`, weil er selbst das Ziel ist. `active_neighbors` entfällt im Messbericht. Soll der tatsächliche Zustand zugewiesener Partnerschaften zurückgemeldet werden, dient dazu optional `link_status` oder eine Konfigurationsantwort mit Versionsbezug.
+
+**Vorheriger Partner und Kennzeichnung des Startknotens:** „Startknoten“ einer Nachricht und „Master“ sind verschiedene Rollen. Wenn C seinen Bericht über A an M sendet, gilt folgender lokaler Transportkontext:
+
+| Bearbeitender Knoten | Bericht stammt von | Vorheriger Sender an diesem Knoten | Selbst Ursprung dieses Berichts? | Nächster Hop für diesen Bericht |
+|---|---|---|---|---|
+| C erzeugt den Bericht | C | `null` | Ja | A |
+| A empfängt und leitet weiter | C | C | Nein | M |
+| M empfängt den Bericht | C | A | Nein | `null` – Ziel erreicht |
+
+Der vorherige Sender kommt aus dem Empfangskontext. Der nächste Hop ergibt sich aus der lokalen Routingtabelle. Diese beiden Angaben können bei jedem Weiterleiter wechseln, während der Inhalt des Berichts und `source_id = "C"` erhalten bleiben. Der im Bericht gespeicherte `next_hop_to_master = "A"` beschreibt **Cs** Routingzustand, nicht As aktuellen nächsten Hop. Im seriellen Ausgang ergänzt M wie bisher `gateway.last_hop_id = "A"`.
+
+**Keine rekursive Pflichtstruktur:** Ein Bericht von C braucht nicht den vollständigen Bericht von A oder dessen Vorgänger zu enthalten. A meldet seine eigene Liste separat. In einem verzweigten Netz kann A Berichte von mehreren Knoten erhalten; es gibt daher keinen einzigen festen „vorherigen Verbindungspartner“ für den Knotenzustand. Eine rekursive Verkettung würde Daten duplizieren und bei Schleifen unklar werden. Falls später gesammelt übertragen werden soll, ist eine flache Liste `reports: [bericht_C, bericht_D, ...]` mit eigenen Identitäten je Bericht eindeutiger. Das wäre eine optionale Bündelung mit Größen- und Fragmentgrenzen.
+
+**Konsequenz für die zentrale Partnerwahl:** Der ESP32 trifft keine Top-N-Entscheidung. Das Backend findet unter N eine gemeinsame zulässige Topologie und kann dafür sämtliche gemeldeten Metriken berücksichtigen. Der RSSI-Vergleichsmodus im Browser bildet diese zentrale Berechnung vereinfacht ab: maximale Zahl angebundener Knoten, danach maximale Master-Erreichbarkeit, danach lexikografisch stärkere Links. Sein Linkwert ist der schlechtere RSSI beider Richtungen. Diese RSSI-Variante beschränkt weder die gemeldeten Metriken noch spätere Auswahlkriterien des Backends. Andere Betriebsarten können unter anderem RTT, Zustellquote und Auslastung bewerten.
+
+Beispiel eines unvermeidbaren Konflikts: Drei Blätter hören ausschließlich denselben zentralen Knoten; dessen N ist 2. Dann kann trotz physischer Hörbarkeit nicht jedes Blatt gleichzeitig einen aktiven Partner erhalten. Das Modell meldet die verbleibende Isolation und erhöht N nicht stillschweigend. Bei einer lösbaren Konstellation darf eine bloß gierige Wahl starker Links dagegen keinen Knoten vermeidbar isolieren.
+
 ## 5. Wo die Netzsimulation angeschlossen wird
 
 ### 5.1 Empfohlene Grenze
+
+**Festgelegt: Zunächst Software-Master auf dem PC.** Dies ist die erste Variante in der folgenden Tabelle. Die Hardwarevarianten beschreiben spätere Erweiterungen und sind keine offene Voraussetzung für den ersten Simulator.
 
 **Empfehlung: Das übrige Netz unmittelbar unter dem Nachrichtenprotokoll des Masters ersetzen.** Ein Adapter liefert dem Master empfangene CBOR-Datagramme und Empfangskontext; Sendungen des Masters gehen an denselben Adapter zurück. Dadurch verarbeitet der Master weiterhin Berichte, Befehle, Antworten, Versionen und Fehler mit seinem regulären Protokoll.
 
@@ -401,6 +567,10 @@ Während des Wechsels können alte und neue Partner zusammen N überschreiten od
 | Vertauschte/duplizierte Nachrichten | Verzögerung und Wiederholung | Ein Bericht/Command wirkt nicht mehrfach; ältere Versionen ersetzen keine neueren. |
 | Fehlendes Fragment | Ein Teil eines Berichts geht verloren. | Kein scheinbar vollständiger Bericht; Reassemblierungsfrist und Fehlerzähler |
 | Backend vorübergehend getrennt | Master und Netz laufen weiter. | Begrenzte Puffer, sichtbare Abwürfe; Wiederanlauf mit aktuellen Zuständen statt unbegrenztem Nachliefern |
+| Gut angebundenes Relais als Flaschenhals | Mehrere Quellen nutzen wegen guter Verbindungen dasselbe Relais; bei unveränderter Last werden einzelne Ströme über ein weniger belastetes Relais umgeleitet. | Höherer aggregierter, aus eindeutigen Ziel-Empfängen berechneter Goodput, sofern der Relaisengpass maßgeblich war; Last, Puffer und Abwürfe vor/nach der Umleitung vergleichen. |
+| Master mit Kapazitätsreserve | Verarbeitung und Backend-Ausgabe des Masters erhalten höhere Servicekapazität als gewöhnliche Relais; Funklinks und Kanal teilen weiterhin ihre ausdrücklich modellierten Grenzen. | Die aggregierte Testlast wird ohne wachsenden Rückstau am Master verarbeitet; der Engpass liegt für den Relaisvergleich nicht bereits beim Master. |
+
+Der zusätzliche [Flaschenhalstest und die Masterkapazität](PHYSISCHER_NETZBETRIEB_UND_EFFEKTE.md#51-testfall-guter-verbindungspartner-wird-zum-flaschenhals) sind mit Aufbau, N-Grenze und Vorher-/Nachher-Auswertung separat beschrieben. Er benötigt eigene Lastströme, begrenzte Relaiskapazitäten und Ziel-Empfangszähler. Die bestehenden `T_A`/`T_B` werden dadurch nicht ersetzt. In einer ersten Erweiterung kann der Wechsel mit vorbereiteten Konfigurationen erfolgen; automatische lastabhängige Auswahl folgt später. Eine höhere Master-Servicekapazität ersetzt keine Modellierung der gemeinsamen Funkkanalbelegung.
 
 Bei Simulation der Masterfunktionen selbst darf der Simulator keine passende Antwort erfinden: Auf ein an einen virtuellen Knoten gerichtetes `PING` antwortet dieser virtuelle Zielknoten. Auf ein an den realen Master gerichtetes `PING` muss die Masterlogik selbst reagieren. Gleiches gilt für dessen Nachbarschaftsbestätigungen und eigenen Messbericht.
 
@@ -408,14 +578,16 @@ Bei Simulation der Masterfunktionen selbst darf der Simulator keine passende Ant
 
 `goodput_bps` und `ber` bleiben in der ersten Version `null`. Eine synthetische Paketverlustquote darf nicht als Funk-BER erscheinen. Ein späteres Bitfehlermodell gehört in ein ausdrücklich als Simulation gekennzeichnetes zusätzliches Ergebnis mit definierter Empfangsebene.
 
+Für den ergänzten Flaschenhalstest ist Goodput als gesonderte Testauswertung aus tatsächlich simulierten eindeutigen Nutzdatenempfängen und Fensterdauer zu implementieren. Bis dahin ist kein Durchsatzgewinn nachgewiesen; die vorhandenen Platzhalter bleiben unverändert.
+
 Die Gatewaymetadaten und der Laufkontext kennzeichnen simulierte Nutzdaten. Bei gemischtem Aufbau wird die Herkunft je Messbereich getrennt: Ein real gemessener letzter Hop kann neben synthetischen Messwerten entfernter Knoten stehen. Simulierte Empfangsmetadaten dürfen dann nicht unter einem Namen erscheinen, der eine reale Funkmessung behauptet.
 
 ## 7. Vorschlag für den nächsten Implementierungsschritt
 
-1. Masterausführung festlegen: PC-Software oder echter ESP32. Davon hängt nur der konkrete Transportadapter ab; das logische Datenmodell bleibt gemeinsam.
+1. Den festgelegten PC-Software-Master und den Simulator als getrennte logische Komponenten aufbauen. Die JSON-Verbindung zum Backend zunächst über einen lokalen Transport führen; der virtuelle Netzadapter liefert CBOR-Datagramme in beide Richtungen.
 2. Ein kleines verbindliches Nachrichtenprofil festschreiben: `NODE_HELLO`, `NODE_REPORT`, `MEASUREMENT_CONFIG`, `PING`/`PONG`, Konfigurationsvorgang und Antworten. Pflichtfelder, Typen, Grenzen, Versionen und Fehler kodieren; benötigte direkte Messnachrichten ergänzen.
 3. Einen bidirektionalen virtuellen Datagrammadapter bauen und für dasselbe Profil JSON-/CBOR-Abbildung prüfen. Bei Hardwareanbindung die zusätzlichen Testkanäle festlegen.
-4. `T_A` mit eigenen Zuständen und Timern für A–D simulieren. Zuerst Start, direkte/mehrsprungige Berichte und ein Linkausfall; danach Einstellungen, Wiederverbindung und Neustart.
+4. `T_A` mit eigenen Zuständen und Timern für A–D als festen Test simulieren. Zusätzlich den RSSI-Modus mit vollständigen Kandidatenlisten und einer Auswahl von 1 bis N aktiven Partnern vorsehen. Zuerst Start, direkte/mehrsprungige Berichte und ein Linkausfall; danach Einstellungen, Wiederverbindung und Neustart.
 5. `T_B` und den Konfigurationswechsel ergänzen, sobald Aktivierungsregel, N während des Übergangs und Rückfallauslöser/-fristen entschieden sind. Ausstehende Entscheidungen werden als Szenarioparameter dokumentiert.
 6. Transportnahe Fehler ergänzen: Größenbegrenzung, Fragmentierung, Duplikate, Reihenfolge und Überlast. Eine frühe reine Simulation vollständiger Nachrichten ist als vereinfachter Modus zu kennzeichnen und deckt diese Fehler noch nicht ab.
 
@@ -425,7 +597,7 @@ Die Gatewaymetadaten und der Laufkontext kennzeichnen simulierte Nutzdaten. Bei 
 
 | Entscheidung | Warum sie benötigt wird |
 |---|---|
-| PC-Master oder echte Hardware, verfügbare Anschlüsse | Adapter und Echtzeitverhalten |
+| Lokaler Transport zwischen Backend und festgelegtem PC-Master | Konkrete Prozessverbindung; die Wahl PC statt Hardware ist bereits getroffen. |
 | Funkverfahren, IDF-/Hardwareversion, Nutzdatengrenze | Reales Datagrammformat und Fragmentierung |
 | IDs/MAC-Zuordnung, Feldbreiten, CBOR-Schlüssel, Sequenzüberlauf | Bytegenaues, interoperables Protokoll |
 | Globale/individuelle N-Grenze und Behandlung des Masters | Konfigurationsvalidierung |
