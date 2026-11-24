@@ -1,6 +1,6 @@
 # Konzeptnotiz: zentral gesteuertes ESP32-Netz
 
-**Stand: 17.11.2026 · Ideensammlung, keine Implementierungsspezifikation.**
+**Stand: 24.11.2026 · Ideensammlung, keine Implementierungsspezifikation.**
 
 Das bisherige Projekt soll perspektivisch durch den hier beschriebenen Ansatz ersetzt werden. Diese Datei hält zunächst nur die neue Idee fest. Ein Zurücksetzen, Überschreiben oder Umbauen des bestehenden Codes ist in diesem Schritt nicht vorgesehen. Die bisherigen Anleitungen beschreiben weiterhin den alten Zwei-Geräte-Aufbau.
 
@@ -21,6 +21,9 @@ Die Abschnitte **Vorgaben**, **eigene Interpretationen**, **Vorschläge** und **
 - Das Netz besteht aus ESP32, die **nicht alle direkt miteinander verbunden** sind.
 - Ein **Master** kommuniziert über die serielle Schnittstelle mit dem Backend.
 - Jeder Knoten besitzt eine definierte Sendeleistung. Sie kann in der GUI festgelegt werden oder zufällig innerhalb eines vorgegebenen Bereichs schwanken.
+- **Physischer Versuchsaufbau:** Die ESP32 befinden sich auf engem Raum, auch die äußeren Knoten des dargestellten Netzes. Größere Entfernungen bzw. schwächere Funkstrecken sollen unter anderem durch reduzierte Sendeleistung nachgebildet werden. Eine feste Umrechnung von Sendeleistung in Entfernung ist damit nicht vereinbart.
+- **Beweglichkeit:** Die ESP32-Netzknoten sollen sich frei im Raum bewegen können. Der seriell angeschlossene Master kann dabei stationär bleiben; eine ebenfalls freie Bewegung des Masters erfordert eine passende Anbindung und Stromversorgung.
+- **Dynamisches Versuchsziel:** Mit den physischen ESP32 soll ein Netz mit zeitlich veränderlicher Verbindungsqualität, unterschiedlichen Auslastungen und wechselnder Verfügbarkeit von Knoten und Verbindungen nachgebildet werden. Die [Übersicht zum physischen Netzbetrieb](PHYSISCHER_NETZBETRIEB_UND_EFFEKTE.md) beschreibt mögliche Effekte, Grenzen und Vorschläge zur Durchführung. Die konkreten Mechanismen und Parameter sind noch festzulegen.
 - Jeder Knoten hat **höchstens N direkte Nachbarn**. Die Grenze ist eine Obergrenze; weniger Nachbarn sind zulässig.
 - Die Knoten stellen ihre vorgesehenen Nachbarschaftsbeziehungen **auf Aufforderung des Masters** her.
 - Bereits bei der Initialisierung kennen sie ihre vorgesehenen Partner und einen Weg zum Master, gegebenenfalls über andere Knoten.
@@ -358,6 +361,7 @@ Das bekannte Bitmuster wird im Funkpaket als **rohe Bytefolge** übertragen; CBO
 | **„Mit ID signiert“** | Eine Herkunftsangabe und eine kryptografische Signatur erfüllen unterschiedliche Aufgaben. Die gewünschte Bedeutung ist noch nicht festgelegt. |
 | **RTT-Auswertung** | RTT ist festgelegt. Noch offen sind Paketgröße, Timeout, Stichprobenumfang und die getrennte Anzeige direkter Nachbar-RTT und der RTT zum Master über mehrere Sprünge. |
 | **Zufällige Leistung** | Bereich, unterstützte Stufen, Verteilung, zeitlicher Verlauf und Verhalten während einer Messrunde fehlen. Außerdem ist offen, ob der Master ebenfalls schwanken darf. |
+| **Dynamischer physischer Betrieb** | Bewegungsabläufe, mobile Stromversorgung, Lastprofile, Ausfall-/Rückkehrpläne und lokale Ereignisausführung bei fehlendem Masterpfad sind festzulegen. Vorversuche müssen zeigen, ob reduzierte Sendeleistung auf dem verfügbaren Raum tatsächlich schwache bzw. ausfallende Links erzeugt oder zusätzliche Dämpfung nötig ist. Siehe [Effektübersicht und Betriebsvorschläge](PHYSISCHER_NETZBETRIEB_UND_EFFEKTE.md). |
 | **Durchsatz und BER** | Periodische Pilotsequenz mit im Frontend variablem Intervall ist für BER festgehalten. Empfangsebene, Zugriff auf fehlerhafte Bits, Sequenzlänge und Auswertefenster bleiben offen. Durchsatzmessung und spätere Pfadbewertung sind ebenfalls zu konkretisieren. |
 | **Wiederverbindung und Freigabe** | Abschnitt J schlägt die Beschränkung auf Nachbarn der gültigen Topologie vor. Ausfallfristen, Wiederholungszeiten und der Umgang mit Masterverlust bei noch bestehenden lokalen Kontakten müssen beschlossen werden. |
 | **Rückfall aller Knoten** | Version 1 nutzt eine fest gespeicherte Starttopologie als statisches Rückfallziel. Die Auslöser und Fristen sind noch festzulegen; Abschnitt J enthält einen Vorschlag für abgetrennte Knoten. Exakte Gleichzeitigkeit und physische Wiederherstellung sind dadurch nicht garantiert. |
