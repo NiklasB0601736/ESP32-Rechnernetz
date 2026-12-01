@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ESP32-Netzlabor – Hardware</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; max-width: 900px; margin: 3rem auto; padding: 0 1.5rem; color: #152439; background: #f3f6fa; }
+    main { background: white; border-radius: 12px; padding: 1.5rem; box-shadow: 0 4px 20px #14263a18; }
+    button { padding: .65rem 1rem; margin-right: .5rem; cursor: pointer; }
+    table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+    th, td { padding: .7rem; border-bottom: 1px solid #dfe5ec; text-align: left; }
+    .status { color: #415870; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>ESP32-Netzlabor</h1>
+  <p>Hardwarebetrieb · node-02 → node-01</p>
+  <p id="status" class="status">Verbindung zum Backend wird aufgebaut …</p>
+  <p id="device" class="status"></p>
+  <button id="start" disabled>Messung starten</button>
+  <button id="stop" disabled>Messung stoppen</button>
+  <p id="result">Noch kein Messergebnis vorhanden.</p>
+  <table>
+    <thead><tr><th>Zeit seit Start</th><th>RSSI am Empfänger</th><th>RTT Mittelwert</th><th>Zugestellt</th><th>Status</th></tr></thead>
+    <tbody id="history"></tbody>
+  </table>
+</main>
+<script src="/hardware.js"></script>
+</body>
+</html>

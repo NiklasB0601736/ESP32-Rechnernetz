@@ -150,9 +150,12 @@ def make_server(host='127.0.0.1',port=8000,service=None):
         def do_GET(self):
             path = unquote(urlsplit(self.path).path)
             if path == '/api/state': return self._respond(200,service.snapshot())
-            if path == '/api/health': return self._respond(200,{'ok':True,'simulated':True,'devices':11})
+            if path == '/api/health':
+                state = service.snapshot()
+                return self._respond(200,{'ok':True,'simulated':state['simulated'],'devices':len(state['nodes'])})
             if path.startswith('/api/'): return self._respond(404,{'error':'Unbekannte API'})
-            target = (FRONTEND/(path.lstrip('/') or 'index.html')).resolve()
+            homepage = 'index.html' if isinstance(service, SimulationService) else 'hardware.html'
+            target = (FRONTEND/(path.lstrip('/') or homepage)).resolve()
             if not target.is_relative_to(FRONTEND.resolve()) or not target.is_file(): return self._respond(404,{'error':'Datei nicht gefunden'})
             content_type = mimetypes.guess_type(str(target))[0] or 'application/octet-stream'
             if target.suffix in ('.html','.js','.css'): content_type += '; charset=utf-8'
@@ -179,11 +182,17 @@ def main():
     parser.add_argument('--host',default='127.0.0.1')
     parser.add_argument('--port',type=int,default=8000)
     parser.add_argument('--seed',type=int,default=7)
+    parser.add_argument('--hardware-port', help='Serieller Port des ESP-Gateways; aktiviert Hardwarebetrieb')
+    parser.add_argument('--measurement-output',default='esp/measurements/backend.jsonl')
     args = parser.parse_args()
-    service = SimulationService(args.seed)
+    if args.hardware_port:
+        from .hardware import HardwareService
+        service = HardwareService(args.hardware_port, args.measurement_output)
+    else:
+        service = SimulationService(args.seed)
     server = make_server(args.host,args.port,service)
     service.start()
-    print(f'ESP32-Netzsimulation: http://{args.host}:{server.server_port}',flush=True)
+    print(f'ESP32-Netzlabor: http://{args.host}:{server.server_port}',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally:

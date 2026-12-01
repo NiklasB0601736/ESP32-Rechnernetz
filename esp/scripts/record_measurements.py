@@ -49,6 +49,7 @@ def main():
         print("Type a note and press Enter between rounds to mark an event.", file=sys.stderr)
         # Opening a serial port can reset some boards. Allow MicroPython to start.
         time.sleep(2)
+        input_open = True
         try:
             for index in range(1, args.rounds + 1):
                 run_id = f"{series}-{index}"
@@ -73,13 +74,16 @@ def main():
                 if index < args.rounds:
                     end = time.monotonic() + args.period
                     while time.monotonic() < end:
-                        ready, _, _ = select.select([sys.stdin], [], [], min(0.1, max(0, end - time.monotonic())))
+                        timeout = min(0.1, max(0, end - time.monotonic()))
+                        ready, _, _ = select.select([sys.stdin] if input_open else [], [], [], timeout)
                         if ready:
-                            note = sys.stdin.readline().strip()
+                            line = sys.stdin.readline()
+                            if not line:
+                                input_open = False
+                                continue
+                            note = line.strip()
                             if note:
                                 save({"type": "marker", "text": note})
-                            else:
-                                break
         except KeyboardInterrupt:
             save({"type": "series_interrupted"})
             return
