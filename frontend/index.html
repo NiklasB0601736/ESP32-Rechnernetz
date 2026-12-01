@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ESP32-Netzlabor · Version 1</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script src="vendor/chart.umd.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <div><span class="eyebrow">RECHNERNETZE / EXPERIMENTELLES NETZLABOR</span><h1>ESP32-Netzsimulation <span class="version">V1</span></h1></div>
+  <span id="connection" class="badge warning">Backend wird verbunden …</span>
+</header>
+<section class="toolbar" aria-label="Versuchssteuerung">
+  <label>Topologie<select id="topology"><option value="topology_a">Topologie A</option><option value="topology_b">Topologie B</option></select></label>
+  <button id="running" class="primary" disabled>Verbinden …</button>
+  <button id="step" disabled>+ 1 Sekunde</button>
+  <button id="fallback">Rückfall → A</button>
+  <label>Geschwindigkeit<select id="speed"><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option></select></label>
+  <label>Last je Knoten<select id="load"><option value="1">1 Paket/s</option><option value="5" selected>5 Pakete/s</option><option value="10">10 Pakete/s</option><option value="20">20 Pakete/s</option><option value="40">40 Pakete/s</option></select></label>
+  <label>Pilotintervall<select id="pilot"><option value="0.5">0,5 s</option><option value="1" selected>1 s</option><option value="2">2 s</option><option value="5">5 s</option></select></label>
+  <label>Seed<input id="seed" type="number" min="0" max="2147483647" step="1" value="7"></label>
+  <button id="reset">Neu starten</button>
+</section>
+<div class="status-row"><p id="status" role="status" aria-live="polite">Zum Start im Projektverzeichnis „python -m backend“ ausführen und http://127.0.0.1:8000 öffnen.</p><span id="time">t = 0,0 s</span></div>
+<section class="stats" aria-label="Versuchskennzahlen">
+  <div><span>ERREICHBARE NETZKNOTEN</span><strong id="available">– / 10</strong><small>plus Software-Master M0</small></div>
+  <div><span>NUTZDATEN AM MASTER</span><strong id="goodput">– kbit/s</strong><small>eindeutige Nutzdaten · zehn Ursprünge</small></div>
+  <div><span>SIMULIERTER FUNKVERKEHR</span><strong id="frames">0 Datagramme</strong><small id="wire">0 Byte inkl. Kontrollverkehr</small></div>
+  <div><span>KONFIGURATION</span><strong id="configuration">Topologie A</strong><small id="config-stage">je Gerät zwei bis drei direkte Nachbarn</small></div>
+</section>
+<main>
+  <section class="panel graph-panel" aria-labelledby="graph-title">
+    <div class="panel-heading"><div><h2 id="graph-title">Netztopologie</h2><p>10 Knoten + M0 · feste virtuelle Abstände · 2–3 Nachbarn je Gerät</p></div><label class="check"><input type="checkbox" id="distances" checked> Abstände</label></div>
+    <div class="legend"><span><i class="dot green"></i> Nutzbarer Link</span><span><i class="dot cyan"></i> Ausgewählter Masterpfad</span><span><i class="dot red"></i> Simulierter Ausfall</span></div>
+    <svg id="network" viewBox="0 0 1000 650" role="img" aria-label="Simuliertes Netz mit zehn Knoten und Master. Knoten und Links sind auswählbar."></svg>
+    <div class="graph-footer"><span id="path">Pfad wird geladen …</span><span>Abstände sind Modellwerte, keine Hardwaremessung.</span></div>
+  </section>
+  <aside class="panel inspector">
+    <div class="panel-heading"><h2>Knoteninspektor</h2><select id="node-select" aria-label="Knoten auswählen"></select></div>
+    <div id="node-summary" class="node-summary">Noch keine Daten.</div>
+    <div class="node-controls">
+      <button id="node-power">Knoten ausschalten</button>
+      <label>Sendeleistung <output id="tx-value">15 dBm</output><input id="tx" type="range" min="2" max="20" step="1" value="15"></label>
+      <label>RSSI-Schwankung <output id="jitter-value">±1 dB</output><input id="jitter" type="range" min="0" max="2" step="0.25" value="1"></label>
+      <label class="check"><input id="ack-success" type="checkbox" checked> Konfigurationsbestätigung simulieren</label>
+    </div>
+    <h3>Empfangener Knotenbericht</h3>
+    <p class="muted" id="report-age">Warte auf den ersten Bericht.</p>
+    <div class="table-wrap"><table><thead><tr><th>Nachbar</th><th>Abstand</th><th>RX-RSSI</th><th>RTT</th><th>Zustellung</th></tr></thead><tbody id="neighbors"></tbody></table></div>
+    <div id="link-inspector" hidden><h3 id="link-name">Link</h3><p id="link-details"></p><button id="link-toggle">Link blockieren</button></div>
+  </aside>
+  <section class="panel plots" aria-label="Auswertungen">
+    <div class="tabs" role="tablist" aria-label="Diagrammansicht">
+      <button role="tab" id="tab-total" aria-controls="panel-total" aria-selected="true" data-tab="total">Gesamtgoodput</button>
+      <button role="tab" id="tab-time" aria-controls="panel-time" aria-selected="false" data-tab="time" tabindex="-1">Verfügbarkeit & Nutzdaten</button>
+      <button role="tab" id="tab-branches" aria-controls="panel-branches" aria-selected="false" data-tab="branches" tabindex="-1">Astvergleich</button>
+      <button role="tab" id="tab-links" aria-controls="panel-links" aria-selected="false" data-tab="links" tabindex="-1">Linkmetriken</button>
+    </div>
+    <div class="plot-content" role="tabpanel" id="panel-total" aria-labelledby="tab-total">
+      <div class="plot-heading"><h2>Gesamtgoodput im Zeitverlauf</h2><span>Am Master empfangene Nutzdaten · kbit/s</span></div>
+      <div class="chart"><canvas id="chart-total" aria-label="Gesamtgoodput pro Sekunde" role="img"></canvas></div>
+      <p class="muted">Topologiewechsel und Fehler stehen im Ereignisprotokoll. Es findet noch keine automatische Lastoptimierung statt.</p>
+    </div>
+    <div class="plot-content" role="tabpanel" id="panel-time" aria-labelledby="tab-time" hidden>
+      <div class="plot-heading"><h2>Zeitliche Knotenverfügbarkeit</h2><span id="availability-area">Beitrag je Knoten: 0 oder 1</span></div>
+      <div class="chart"><canvas id="chart-availability" aria-label="Gestapelte binäre Erreichbarkeit aller zehn Netzknoten" role="img"></canvas></div>
+      <div class="plot-heading"><h2>Nutzdaten nach Ursprungsknoten</h2><span id="traffic-area">Summe der eindeutigen Empfangsströme</span></div>
+      <div class="chart"><canvas id="chart-traffic" aria-label="Gestapelter Nutzdatenstrom je Ursprungsknoten" role="img"></canvas></div>
+      <p class="muted">M0 ist Messpunkt und wird nicht mitgestapelt. Unbekannte Verfügbarkeit bleibt eine Lücke; Weiterleitungen werden nicht doppelt gezählt.</p>
+    </div>
+    <div class="plot-content" role="tabpanel" id="panel-branches" aria-labelledby="tab-branches" hidden>
+      <div class="plot-heading"><h2>Vollständiger Ast bis zum Master</h2><select id="branch-select" aria-label="Vollständigen Ast auswählen"></select></div>
+      <div class="chart-pair"><div><h3>Nutzdatenstrom je Station · kbit/s</h3><div class="chart"><canvas id="chart-branch-rate" role="img" aria-label="Nutzdatenstrom vom Endknoten bis zum Master"></canvas></div></div><div><h3>Simulierte BER je Empfangshop</h3><div class="chart"><canvas id="chart-branch-ber" role="img" aria-label="Bitfehlerverhältnis je Empfangshop"></canvas></div></div></div>
+      <p class="muted" id="branch-note">Endknoten: TX; danach RX desselben Ursprungsstroms. BER am Start ist nicht verfügbar. Virtueller Bitvergleich vor CRC, keine Funkmessung.</p>
+    </div>
+    <div class="plot-content" role="tabpanel" id="panel-links" aria-labelledby="tab-links" hidden>
+      <div class="plot-heading"><h2 id="metric-title">Linkmetriken</h2><span>Direkter Hop zum nächsten Knoten auf dem Masterpfad</span></div>
+      <div class="chart-triple"><div><h3>RTT · ms</h3><div class="chart"><canvas id="chart-rtt" role="img" aria-label="RTT des direkten Links"></canvas></div></div><div><h3>RX-RSSI · dBm</h3><div class="chart"><canvas id="chart-rssi" role="img" aria-label="Gerichteter Empfangspegel"></canvas></div></div><div><h3>Zustellquote · %</h3><div class="chart"><canvas id="chart-delivery" role="img" aria-label="Zustellquote eindeutiger Datagramme"></canvas></div></div></div>
+    </div>
+  </section>
+  <section class="panel protocol"><div class="panel-heading"><div><h2>Simulierter Datenverkehr</h2><p>CBOR-Datagramme, echte Bytezahlen im Modell, maximal 250 Byte je Frame</p></div><span id="retry-count">0 Wiederholungen</span></div><div class="table-wrap"><table><thead><tr><th>Zeit</th><th>Hop</th><th>Nachricht</th><th>Byte</th><th>Versuch</th></tr></thead><tbody id="traffic-log"></tbody></table></div></section>
+  <section class="panel events"><div class="panel-heading"><h2>Ereignisse</h2><span>Versionierte Konfigurationswechsel</span></div><ol id="events"></ol></section>
+</main>
+<footer>Vollständig virtueller Versuchsaufbau · JSON zwischen Browser und Backend · CBOR im simulierten Netz · Seed für reproduzierbare Läufe</footer>
+</body>
+</html>

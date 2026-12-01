@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="de" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ESP32-Netz • Konzeptsimulation</title>
+    <link rel="icon" href="data:,">
+    <!-- Tailwind CSS -->
+    <script src="vendor/tailwind-3.4.17.js"></script>
+    <!-- Chart.js -->
+    <script src="vendor/chart-4.5.1.umd.min.js"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="vendor/fontawesome-6.4.0.min.css">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Plus Jakarta Sans', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #060b13;
+            color: #e2e8f0;
+            overflow-x: hidden;
+        }
+        .grid-bg {
+            background-size: 30px 30px;
+            background-image: 
+                linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        ::-webkit-scrollbar {
+            width: 5px;
+            height: 5px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.6);
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(51, 65, 85, 0.8);
+            border-radius: 4px;
+        }
+        .edge-hitarea {
+            cursor: pointer;
+            transition: stroke 0.15s;
+        }
+        .edge-hitarea:hover {
+            stroke: rgba(56, 189, 248, 0.35);
+        }
+        button:disabled, select:disabled, input:disabled { opacity: .45; cursor: not-allowed; }
+        #network-svg { touch-action: none; }
+        [hidden] { display: none !important; }
+        @media (max-width: 640px) {
+            #canvas-wrapper > .absolute { position: relative; top: auto; left: auto; right: auto; margin: .5rem; }
+            #edge-action-popover { position: absolute !important; width: min(18rem, calc(100% - 20px)); }
+            #neighbor-table-body td { overflow-wrap: anywhere; }
+        }
+        .node-draggable {
+            cursor: grab;
+        }
+        .node-draggable:active {
+            cursor: grabbing;
+        }
+    </style>
+</head>
+<body class="font-sans grid-bg min-h-screen flex flex-col antialiased selection:bg-cyan-50 selection:text-white">
+
+    <!-- Header Navigation & Echtzeit-Regelkreis -->
+    <header class="border-b border-slate-800/80 glass-panel sticky top-0 z-30 px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center space-x-3">
+            <div class="h-10 w-10 rounded-xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+                <i class="fa-solid fa-network-wired text-white text-lg"></i>
+            </div>
+            <div>
+                <h1 class="font-bold text-slate-100 text-base leading-tight tracking-wide flex items-center gap-2">
+                    ESP32 Mesh Control & Analyzer
+                    <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700/60">Simulation • Backend nicht angebunden</span>
+                </h1>
+                <p class="text-[11px] text-slate-400 font-mono">Zwei feste Topologien • Statischer Rückfall • Simulierte Messwerte</p>
+            </div>
+        </div>
+
+        <!-- Echtzeit-Regelkreis Bar -->
+        <div class="hidden xl:flex items-center space-x-1.5 bg-slate-900/90 px-3 py-1.5 rounded-xl border border-slate-700/60 font-mono text-[10px]" id="control-loop-bar">
+            <span id="init-badge" class="px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-400 border border-emerald-700/50" title="Festes Startnetz (Standardnetz 1) geladen">
+                <i class="fa-solid fa-check mr-1"></i>1.Startnetz
+            </span>
+            <i class="fa-solid fa-arrow-right text-[8px] text-slate-600"></i>
+            <div class="flex items-center space-x-1 bg-slate-950/80 px-2 py-0.5 rounded-lg border border-slate-800">
+                <span class="text-cyan-400 font-bold mr-1"><i class="fa-solid fa-bolt text-amber-400 mr-1"></i>Runde <span id="round-counter">1</span>:</span>
+                <span class="loop-step px-1.5 py-0.5 rounded" data-step="2">2.Anfordern</span>
+                <span class="text-slate-600">→</span>
+                <span class="loop-step px-1.5 py-0.5 rounded" data-step="3">3.Messen</span>
+                <span class="text-slate-600">→</span>
+                <span class="loop-step px-1.5 py-0.5 rounded" data-step="4">4.Melden</span>
+                <span class="text-slate-600">→</span>
+                <span class="loop-step px-1.5 py-0.5 rounded" data-step="5">5.Berechnen</span>
+                <span class="text-slate-600">→</span>
+                <span class="loop-step px-1.5 py-0.5 rounded" data-step="6">6.Aktivieren</span>
+            </div>
+        </div>
+
+        <!-- Steuerung & Echtzeit-Geschwindigkeit -->
+        <div class="flex items-center space-x-2.5">
+            <!-- Stresstest / Netzlast -->
+            <div class="hidden md:flex items-center space-x-2 bg-slate-900/80 px-2.5 py-1.5 rounded-xl border border-slate-700/60">
+                <i class="fa-solid fa-gauge-high text-amber-400 text-xs" title="Netzlast / Prüf-Paketrate"></i>
+                <input type="range" id="stress-slider" min="1" max="100" value="15" class="w-20 accent-cyan-400 cursor-pointer">
+                <span class="text-[11px] font-mono font-bold text-cyan-400 min-w-[52px]" id="stress-val">15 Pkts/s</span>
+            </div>
+
+            <!-- Rückfall auf Startnetz (Standardnetz 1) -->
+            <button onclick="fallbackAllToStartConfig('Manueller Rückfall auf Standardnetz 1 (Starttopologie)')" class="px-2.5 py-1.5 text-xs font-mono rounded-lg bg-amber-950/50 text-amber-300 border border-amber-700/60 hover:bg-amber-900/60 transition flex items-center gap-1.5" title="Sicherer Rückfall aller Knoten auf Standardnetz 1 (Starttopologie)">
+                <i class="fa-solid fa-shield-halved text-amber-400"></i>
+                <span class="hidden sm:inline">Rückfall (Netz 1)</span>
+            </button>
+
+            <!-- Echtzeit Live Toggle -->
+            <button id="btn-toggle-sim" class="px-2.5 py-1.5 text-xs font-mono rounded-lg bg-cyan-600/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-600/30 transition flex items-center gap-1.5">
+                <i class="fa-solid fa-pause text-cyan-400" id="sim-icon"></i>
+                <span id="sim-text">Simulation läuft</span>
+            </button>
+        </div>
+    </header>
+
+    <div class="px-4 py-2 text-xs border-b border-slate-800 bg-slate-950" role="status" aria-live="polite">
+        <p id="app-status">Lokale Konzeptsimulation: Werte und Bestätigungen sind modelliert. Kein Backend, Master oder ESP32 verbunden.</p>
+        <p id="pilot-status" class="text-slate-400">Pilot-Runden: 0 (Modell)</p>
+    </div>
+    <!-- Main Workspace Container -->
+    <div class="flex-1 flex flex-col lg:flex-row relative overflow-hidden">
+        
+        <!-- Linker Bereich: Standardnetze, Betriebsmodus, Dijkstra, Drag-Editor & Gesamtlatenz -->
+        <div class="flex-1 flex flex-col min-w-0 border-r border-slate-800/60">
+            
+            <!-- STEUERUNGSLEISTE ZEILE 1: Standardnetze & Betriebsmodus -->
+            <div class="border-b border-slate-800/80 bg-slate-900/70 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                
+                <!-- 1. Wählbare Standardnetze -->
+                <div class="flex items-center gap-1.5">
+                    <span class="text-slate-400 font-bold"><i class="fa-solid fa-diagram-project text-emerald-400 mr-1"></i>Solltopologie:</span>
+                    <select id="topology-preset" onchange="applyTopologyPreset(this.value)" class="bg-slate-950 border border-emerald-700/70 rounded-lg px-2 py-1 text-emerald-300 font-bold focus:outline-none focus:border-emerald-400 cursor-pointer">
+                        <option value="std_net_1">Standardnetz 1 (Startnetz • Baum)</option>
+                        <option value="std_net_2">Standardnetz 2 (Redundantes Mesh)</option>
+                        <option value="custom">Manuelle Solltopologie (Drag-Editor)</option>
+                    </select>
+                </div>
+
+                <!-- 2. Betriebsmodus: Version 1 (Feste Freigabe) vs. Ausbaustufe (Freie Optimierung) -->
+                <div class="flex items-center gap-1.5">
+                    <span class="text-slate-400 font-bold"><i class="fa-solid fa-layer-group text-cyan-400 mr-1"></i>Stufe:</span>
+                    <select id="operation-stage" onchange="changeOperationStage(this.value)" class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-cyan-300 focus:outline-none focus:border-cyan-500 cursor-pointer">
+                        <option value="v1_strict">Version 1: Zwei feste Topologien (≤ N)</option>
+                        <option value="rssi_neighbors">RSSI-Netz: 1 bis N direkte Nachbarn (lokal)</option>
+                        <option value="v2_optimize">Experiment: Heuristik + Dijkstra (lokal)</option>
+                    </select>
+                </div>
+
+                <!-- 3. Dijkstra Kriterium -->
+                <div class="flex items-center gap-1.5">
+                    <span class="text-slate-400 font-bold"><i class="fa-solid fa-route text-blue-400 mr-1"></i>Pfadkriterium (Experiment):</span>
+                    <select id="dijkstra-criterion" class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-blue-300 focus:outline-none focus:border-blue-500 cursor-pointer">
+                        <option value="latency">RTT / Latenz minimieren (ms)</option>
+                        <option value="rssi">RSSI-Strafkosten minimieren (Summe)</option>
+                        <option value="delivery">Modellierte Pfadzustellung maximieren</option>
+                        <option value="balanced">Normierte Kosten (je ⅓: RTT, RSSI, Verlust)</option>
+                    </select>
+                </div>
+
+            </div>
+
+            <!-- STEUERUNGSLEISTE ZEILE 2: N-Grenze, Pilotsequenz-Intervall & Drag-Tools -->
+            <div class="border-b border-slate-800/80 bg-slate-900/40 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                
+                <div class="flex flex-wrap items-center gap-3">
+                    <!-- Nachbargrenze N -->
+                    <div class="flex items-center gap-1.5 bg-slate-950/70 px-2 py-1 rounded-lg border border-slate-800" title="N zählt direkte aktive Partner, keine Kettenlänge. RSSI-Modus: mindestens ein Partner, soweit unter den Grenzen möglich.">
+                        <span class="text-slate-400">Max. Nachbarn (N):</span>
+                        <input type="number" id="max-partners-n" min="1" max="9" value="4" class="w-11 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-center text-amber-400 font-bold focus:outline-none focus:border-amber-500">
+                    </div>
+
+                    <!-- Periodische BER-Pilotsequenz Intervall -->
+                    <div class="flex items-center gap-1.5 bg-slate-950/70 px-2 py-1 rounded-lg border border-slate-800" title="Intervall der periodischen Pilotsequenz für die geplante BER-Erfassung">
+                        <i class="fa-solid fa-wave-square text-purple-400"></i>
+                        <span class="text-slate-400">BER-Pilot:</span>
+                        <select id="pilot-interval" onchange="updatePilotInterval(this.value)" class="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-purple-300 font-bold focus:outline-none">
+                            <option value="0.5">alle 0,5 s</option>
+                            <option value="1.0" selected>alle 1,0 s</option>
+                            <option value="2.0">alle 2,0 s</option>
+                            <option value="5.0">alle 5,0 s</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Drag & Drop Modus Umschalter -->
+                <div class="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
+                    <button id="mode-connect" onclick="setDragMode('connect')" class="px-2 py-0.5 rounded bg-blue-600 text-white font-bold transition flex items-center gap-1" title="Ziehe von einem Knoten zum anderen, um eine Verbindung aufzubauen">
+                        <i class="fa-solid fa-link"></i> Verbinden
+                    </button>
+                    <button id="mode-move" onclick="setDragMode('move')" class="px-2 py-0.5 rounded text-slate-400 hover:text-slate-200 transition flex items-center gap-1" title="Knoten auf der Zeichenfläche frei verschieben">
+                        <i class="fa-solid fa-up-down-left-right"></i> Verschieben
+                    </button>
+                </div>
+            </div>
+
+            <!-- Statusleiste für Konfigurations-Version, ACK & Befristete Freigabe (Lease-Rückfall) -->
+            <div class="bg-slate-950/90 border-b border-slate-800/80 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-slate-400">Konfig:</span>
+                    <span id="config-version-badge" class="px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-700/60 font-bold">v1.0 (Standardnetz 1 • Startnetz)</span>
+                    <span id="lease-status-badge" class="hidden px-2 py-0.5 rounded bg-cyan-950/80 text-cyan-300 border border-cyan-700/60" title="Vorgeschlagene Ausfallfrist im Simulationsmodell. Bei dauerhaft verlorenem Masterpfad erfolgt ein gemeinsamer Rückfall auf die feste Topologie 1.">
+                        <i class="fa-solid fa-clock-rotate-left mr-1"></i>Rückfallfrist (Modell): <span id="lease-timer-val">15s</span>
+                    </span>
+                    <span id="config-ack-status" class="text-slate-400 hidden sm:inline">Modellstatus; keine Bestätigung echter Geräte</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer" title="Simuliert, ob die betroffenen Knoten den Konfigurationswechsel rechtzeitig bestätigen (ACK) oder ein Timeout zum Rückfall auf Standardnetz 1 führt">
+                        <input type="checkbox" id="simulate-ack-success" checked class="accent-emerald-400">
+                        <span>ACK-Erfolg simulieren</span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Network Topology SVG Canvas -->
+            <div class="relative flex-1 min-h-[410px] flex flex-col bg-slate-950/40 select-none" id="canvas-wrapper">
+                
+                <!-- 3-Ebenen-Legende & Bedienhinweise -->
+                <div class="absolute top-3 left-3 z-10 flex flex-col gap-1.5 text-[11px] font-mono pointer-events-none">
+                    <div class="glass-panel px-3 py-1.5 rounded-xl flex flex-wrap items-center gap-3 text-slate-300 shadow-lg">
+                        <span class="flex items-center gap-1.5 text-emerald-400"><span class="w-5 h-0.5 bg-emerald-400 inline-block"></span> Verbindung aktiv (grün & dünn)</span>
+                        <span class="flex items-center gap-1.5 text-rose-400"><span class="w-5 h-0.5 border-b-2 border-dashed border-rose-500 inline-block"></span> Ausgeschaltet (rot gestrichelt)</span>
+                        <span class="flex items-center gap-1.5 text-blue-400 font-bold"><span class="w-5 h-1.5 bg-blue-500 rounded-full shadow-[0_0_8px_#3b82f6] inline-block"></span> Ausgewählte Route</span>
+                        <span class="flex items-center gap-1.5 text-slate-400"><span class="w-4 h-0.5 border-b border-dotted border-slate-500 inline-block"></span> Hörbar</span>
+                    </div>
+                    <div class="bg-slate-900/90 px-2.5 py-1 rounded-lg border border-slate-800/80 text-[10px] text-slate-300 w-fit">
+                        <i class="fa-solid fa-circle-info text-blue-400 mr-1"></i>
+                        <span id="drag-hint-text"><b>Ziehen</b> zwischen zwei beliebigen Knoten baut Verbindung auf • <b>Klick auf Verbindung</b> öffnet Untersuchung & Steuerung</span>
+                    </div>
+                </div>
+
+                <!-- View Filter Toggles -->
+                <div class="absolute top-3 right-3 z-10 flex flex-col items-end gap-1.5 text-[11px] font-mono">
+                    <label class="bg-slate-900/90 px-2.5 py-1 rounded-lg border border-slate-800 text-slate-300 flex items-center gap-1.5 cursor-pointer" title="Zeigt physisch hörbare Funkkontakte im Hintergrund">
+                        <input type="checkbox" id="toggle-audible" class="accent-blue-500">
+                        <span>Hörbare Nachbarn (Scan)</span>
+                    </label>
+                </div>
+
+                <!-- VERBINDUNGS-INSPEKTOR POPUP (Untersuchen, Ausschalten, Löschen) -->
+                <div id="edge-action-popover" class="hidden absolute z-30 glass-panel border border-slate-600/90 rounded-xl p-3 shadow-2xl font-mono text-xs w-72">
+                    <div class="flex items-center justify-between border-b border-slate-700/80 pb-1.5 mb-2">
+                        <span class="font-bold text-slate-100" id="popover-edge-title">Verbindung 1 ↔ 4</span>
+                        <button onclick="closeEdgePopover()" class="text-slate-400 hover:text-white px-1"><i class="fa-solid fa-xmark"></i></button>
+                    </div>
+                    <div class="space-y-1 text-[10px] text-slate-300 mb-2.5 bg-slate-950/70 p-2 rounded-lg border border-slate-800" id="popover-edge-details">
+                    </div>
+                    <div class="flex flex-col gap-1.5">
+                        <button id="popover-btn-toggle" onclick="popoverToggleCut()" class="w-full px-2.5 py-1.5 rounded-lg bg-amber-950/80 border border-amber-600/70 text-amber-200 hover:bg-amber-900 transition font-bold flex items-center justify-center gap-1.5">
+                            <i class="fa-solid fa-power-off"></i>
+                            <span id="popover-toggle-text">Verbindung ausschalten</span>
+                        </button>
+                        <button id="popover-btn-delete" onclick="popoverDeleteEdge()" class="w-full px-2.5 py-1.5 rounded-lg bg-rose-950/80 border border-rose-600/70 text-rose-200 hover:bg-rose-900 transition font-bold flex items-center justify-center gap-1.5">
+                            <i class="fa-solid fa-trash-can"></i>
+                            <span id="popover-delete-text">Verbindung komplett löschen</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- SVG Graph Wrapper -->
+                <div class="w-full h-full flex-1 flex items-center justify-center p-2">
+                    <svg id="network-svg" class="w-full h-full max-h-[470px]" viewBox="0 0 900 470" preserveAspectRatio="xMidYMid meet">
+                        <defs>
+                            <filter id="glow-gateway" x="-20%" y="-20%" width="140%" height="140%">
+                                <feGaussianBlur stdDeviation="6" result="blur" />
+                                <feComposite in="SourceGraphic" in2="blur" operator="over" />
+                            </filter>
+                            <!-- Kräftiger blauer Leucht-Filter für Dijkstra -->
+                            <filter id="glow-dijkstra-blue" x="-50%" y="-50%" width="200%" height="200%">
+                                <feGaussianBlur stdDeviation="5" result="blur1" />
+                                <feGaussianBlur stdDeviation="10" result="blur2" />
+                                <feMerge>
+                                    <feMergeNode in="blur2" />
+                                    <feMergeNode in="blur1" />
+                                    <feMergeNode in="SourceGraphic" />
+                                </feMerge>
+                            </filter>
+                        </defs>
+
+                        <!-- EDGES LAYER -->
+                        <g id="edges-layer"></g>
+                        <g id="edge-hitareas-layer"></g>
+
+                        <!-- TEMP DRAG LINE -->
+                        <line id="temp-drag-line" x1="0" y1="0" x2="0" y2="0" stroke="#10b981" stroke-width="3" stroke-dasharray="6,4" class="hidden pointer-events-none" />
+
+                        <!-- NODES LAYER -->
+                        <g id="nodes-layer"></g>
+                    </svg>
+                </div>
+            </div>
+
+            <!-- Lower Widget: Permanent RTT Latency Graph for ALL 9 Nodes -->
+            <div class="h-44 border-t border-slate-800/80 p-3 glass-panel flex flex-col justify-between">
+                <div class="flex items-center justify-between mb-1">
+                    <div class="flex items-center space-x-2">
+                        <i class="fa-solid fa-chart-line text-blue-400"></i>
+                        <h3 class="text-xs font-bold font-mono tracking-wider text-slate-200 uppercase">Simuliertes RTT-Pfadmodell zum Master (0)</h3>
+                    </div>
+                    <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">Runden-ID #<span id="chart-round-id">1</span></span>
+                </div>
+                <div class="flex-1 w-full relative min-h-0">
+                    <canvas id="allNodesLatencyChart"></canvas>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Rechter Hauptbereich: Knoten-Steuerung & Verbindungs-Untersuchung -->
+        <div class="w-full lg:w-[485px] glass-panel border-l border-slate-800/80 flex flex-col h-auto overflow-y-auto">
+            
+            <!-- Inspector Header -->
+            <div class="p-3.5 border-b border-slate-800/80 bg-slate-900/60 flex items-center justify-between">
+                <div class="flex items-center space-x-2.5">
+                    <div class="w-8 h-8 rounded-lg flex items-center justify-center font-mono font-bold text-base border" id="selected-icon">
+                        9
+                    </div>
+                    <div>
+                        <h2 class="font-bold text-sm text-slate-100 font-mono" id="selected-node-title">ESP32 Knoten 9</h2>
+                        <p class="text-[11px] text-slate-400 font-mono" id="selected-node-sub">MAC: 24:6F:28:AB:7C:09</p>
+                    </div>
+                </div>
+                <div class="text-right font-mono">
+                    <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-950 text-blue-300 border border-blue-700/60 block" id="selected-status-badge">
+                        Online
+                    </span>
+                    <span class="text-[9px] text-slate-400 mt-0.5 block" id="selected-node-config-tag">Standardnetz 1</span>
+                </div>
+            </div>
+
+            <!-- Content Details -->
+            <div class="p-3.5 space-y-3 flex-1">
+                
+                <!-- VERBINDUNGS-INSPEKTOR IM SEITENPANEL (wenn eine Leitung angeklickt wurde) -->
+                <div id="sidebar-edge-inspector" class="hidden bg-blue-950/30 p-3 rounded-xl border border-blue-600/60 space-y-2 font-mono">
+                    <div class="flex items-center justify-between border-b border-blue-800/60 pb-1.5">
+                        <span class="text-xs font-bold text-blue-300" id="side-edge-title"><i class="fa-solid fa-magnifying-glass-chart mr-1.5"></i>Verbindung K1 ↔ K4</span>
+                        <button onclick="closeEdgePopover()" class="text-[10px] text-slate-400 hover:text-white">Schließen ✕</button>
+                    </div>
+                    <div class="grid grid-cols-3 gap-1.5 text-[10px]" id="side-edge-metrics">
+                    </div>
+                    <div class="flex gap-2 pt-1">
+                        <button id="side-btn-toggle" onclick="popoverToggleCut()" class="flex-1 px-2 py-1 rounded-lg bg-amber-950/80 border border-amber-600/70 text-amber-200 hover:bg-amber-900 text-[10px] font-bold">
+                            Ausschalten
+                        </button>
+                        <button id="side-btn-delete" onclick="popoverDeleteEdge()" class="flex-1 px-2 py-1 rounded-lg bg-rose-950/80 border border-rose-600/70 text-rose-200 hover:bg-rose-900 text-[10px] font-bold">
+                            Löschen
+                        </button>
+                    </div>
+                </div>
+
+                <!-- SEPARATE STÖRUNGS- & STATUS-STEUERUNG FÜR DIESEN KNOTEN -->
+                <div class="bg-slate-900/95 p-3 rounded-xl border border-slate-700/80 space-y-2.5 font-mono" id="node-fault-controls">
+                    <div class="text-[10px] font-bold text-slate-300 uppercase tracking-wider flex items-center justify-between">
+                        <span><i class="fa-solid fa-wrench text-amber-400 mr-1"></i>Ereignisse & Störungen (Knoten <span id="ctrl-node-num">9</span>)</span>
+                        <span class="text-[9px] text-slate-400">[Simulationsereignis]</span>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2">
+                        <!-- Toggle: Knoten komplett abschalten -->
+                        <button id="btn-toggle-node-power" onclick="toggleNodePower()" class="px-2.5 py-2 rounded-lg border text-xs font-bold transition flex items-center justify-center gap-1.5 bg-emerald-950/60 border-emerald-700/60 text-emerald-300 hover:bg-emerald-900/60">
+                            <i class="fa-solid fa-power-off"></i>
+                            <span id="txt-node-power">Knoten AN</span>
+                        </button>
+
+                        <!-- Toggle: Lokale Dämpfung (Sim) an diesem Knoten -->
+                        <button id="btn-toggle-node-jam" onclick="toggleNodeInterference()" class="px-2.5 py-2 rounded-lg border text-xs font-bold transition flex items-center justify-center gap-1.5 bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-700">
+                            <i class="fa-solid fa-wave-square"></i>
+                            <span id="txt-node-jam">Dämpfung (Sim): AUS</span>
+                        </button>
+                    </div>
+
+                    <!-- Störungsstärke Slider -->
+                    <div id="jam-strength-box" class="hidden pt-1.5 border-t border-slate-800 space-y-1">
+                        <div class="flex justify-between text-[10px] text-amber-300">
+                            <span>Störungsintensität (Dämpfung):</span>
+                            <span id="jam-db-val">-20 dB</span>
+                        </div>
+                        <input type="range" id="jam-db-slider" min="5" max="40" step="5" value="20" class="w-full accent-amber-400 cursor-pointer">
+                    </div>
+                </div>
+
+                <!-- Sendeleistung & Zufallsbereich -->
+                <div class="bg-slate-900/90 p-3 rounded-xl border border-slate-700/70 space-y-2 font-mono" id="node-tx-settings-box">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[10px] font-bold text-cyan-400 uppercase tracking-wider"><i class="fa-solid fa-tower-broadcast mr-1"></i>Sendeleistung (TX Power)</span>
+                        <span class="text-xs font-bold text-slate-100" id="tx-current-display">19.0 dBm</span>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <div class="flex justify-between text-[10px] text-slate-400">
+                                <span>Basis:</span>
+                                <span id="tx-base-val" class="text-slate-200">19 dBm</span>
+                            </div>
+                            <input type="range" id="tx-power-slider" min="2" max="20" step="1" value="19" class="w-full accent-cyan-400 cursor-pointer">
+                        </div>
+                        <div>
+                            <div class="flex justify-between text-[10px] text-slate-400">
+                                <span>Zufall (±):</span>
+                                <span id="tx-jitter-val" class="text-amber-400">± 2 dBm</span>
+                            </div>
+                            <input type="range" id="tx-jitter-slider" min="0" max="6" step="1" value="2" class="w-full accent-amber-400 cursor-pointer">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- MESSWERTE GEMÄSS KONZEPT V3 -->
+                <div class="space-y-1.5 font-mono">
+                    <div class="flex items-center justify-between text-[10px] text-slate-400">
+                        <span class="font-bold uppercase tracking-wider">Messwerte (Bericht #<span id="node-report-round">1</span>)</span>
+                        <label class="flex items-center gap-1 text-slate-400 cursor-pointer" title="Durchsatz und BER bleiben bis zu einem belastbaren Messverfahren nicht verfügbar.">
+                            <input type="checkbox" id="toggle-sim-placeholders" disabled class="accent-blue-500">
+                            <span>Messverfahren offen</span>
+                        </label>
+                    </div>
+                    <div class="grid grid-cols-3 gap-1.5">
+                        <div class="bg-slate-900/90 p-2 rounded-xl border border-slate-800">
+                            <div class="text-[9px] text-slate-400">RTT-Pfadmodell (Summe)</div>
+                            <div class="text-xs font-bold text-amber-400 mt-0.5" id="val-latency">52 ms</div>
+                            <div class="text-[8px] text-slate-500" id="val-direct-rtt">1. Hop: -- ms</div>
+                        </div>
+                        <div class="bg-slate-900/90 p-2 rounded-xl border border-slate-800">
+                            <div class="text-[9px] text-slate-400">RSSI (1. Hop)</div>
+                            <div class="text-xs font-bold text-emerald-400 mt-0.5" id="val-rssi">-76 dBm</div>
+                            <div class="text-[8px] text-slate-500">Empfang vom 1. Hop (Modell)</div>
+                        </div>
+                        <div class="bg-slate-900/90 p-2 rounded-xl border border-slate-800">
+                            <div class="text-[9px] text-slate-400">Zustellquote</div>
+                            <div class="text-xs font-bold text-cyan-400 mt-0.5" id="val-delivery">99.2%</div>
+                            <div class="text-[8px] text-slate-500">Zustellung zum 1. Hop (Modell)</div>
+                        </div>
+                    </div>
+
+                    <!-- Platzhalter-Zeile für Durchsatz & BER -->
+                    <div class="grid grid-cols-2 gap-1.5">
+                        <div class="bg-slate-950/80 p-2 rounded-xl border border-dashed border-slate-800 flex items-center justify-between">
+                            <div>
+                                <div class="text-[9px] text-slate-500">Goodput / Durchsatz</div>
+                                <div class="text-[11px] font-bold text-slate-400 mt-0.5" id="val-throughput">n. v. (Platzhalter)</div>
+                            </div>
+                            <span class="text-[8px] px-1.5 py-0.5 rounded bg-slate-900 text-slate-500 border border-slate-800">v2</span>
+                        </div>
+                        <div class="bg-slate-950/80 p-2 rounded-xl border border-dashed border-slate-800 flex items-center justify-between">
+                            <div>
+                                <div class="text-[9px] text-slate-500">Funk-BER (Pilot <span id="ber-pilot-label">1.0s</span>)</div>
+                                <div class="text-[11px] font-bold text-slate-400 mt-0.5" id="val-ber">n. v. (Platzhalter)</div>
+                            </div>
+                            <span class="text-[8px] px-1.5 py-0.5 rounded bg-slate-900 text-slate-500 border border-slate-800">v2</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Aktive Dijkstra-Route (Hinweg zum Master) -->
+                <div class="space-y-1">
+                    <label class="text-[10px] font-bold font-mono text-blue-400 uppercase tracking-wider block">Route zum Master (Modell) (Hops: <span id="val-hop-count" class="text-blue-300">3</span>)</label>
+                    <div class="bg-slate-900/90 p-2 rounded-xl border border-blue-800/70 font-mono text-xs text-blue-300 flex items-center flex-wrap gap-1.5 shadow-inner" id="path-visualizer">
+                    </div>
+                </div>
+
+                <!-- EXAKTE VERBINDUNGSVERWALTUNG DIESES KNOTENS -->
+                <div class="space-y-1.5">
+                    <div class="flex items-center justify-between">
+                        <label class="text-[10px] font-bold font-mono text-slate-400 uppercase tracking-wider">Verbindungen von Knoten <span id="conn-node-num">9</span></label>
+                        <span class="text-[9px] font-mono text-emerald-400" id="partner-limit-status">Bestätigt: 2 / 4</span>
+                    </div>
+                    
+                    <!-- Schnell-Verbindung hinzufügen -->
+                    <div class="flex gap-1.5 font-mono text-xs" id="add-link-bar">
+                        <select id="select-new-neighbor" class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 focus:outline-none focus:border-blue-500">
+                        </select>
+                        <button onclick="addConnectionFromDropdown()" class="px-2.5 py-1 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-600/30 transition font-bold">
+                            <i class="fa-solid fa-plus mr-1"></i>Verbinden
+                        </button>
+                    </div>
+
+                    <div class="border border-slate-800 rounded-xl overflow-hidden bg-slate-900/50 font-mono text-xs">
+                        <table class="w-full text-left">
+                            <thead class="bg-slate-800/60 text-[9px] text-slate-400 uppercase">
+                                <tr>
+                                    <th class="p-1.5">Nachbar</th>
+                                    <th class="p-1.5">Zustand</th>
+                                    <th class="p-1.5">RX-RSSI / RTT / TX-Zustellung</th>
+                                    <th class="p-1.5 text-right">Aktion</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-800/60 text-[10px]" id="neighbor-table-body">
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- LIVE GRAPHS FOR SELECTED NODE -->
+                <div class="space-y-2 pt-1">
+                    <label class="text-[10px] font-bold font-mono text-slate-400 uppercase tracking-wider block">Live-Telemetrie (Knoten <span id="selected-node-num">9</span>)</label>
+                    
+                    <div class="bg-slate-900/80 p-2 rounded-xl border border-slate-800">
+                        <div class="flex items-center justify-between text-[10px] font-mono text-slate-400 mb-1">
+                            <span>RTT-Modell zum Master (ms)</span>
+                            <span class="text-amber-400 font-bold" id="graph-latency-val">52 ms</span>
+                        </div>
+                        <div class="h-14">
+                            <canvas id="chartSelectedLatency"></canvas>
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-900/80 p-2 rounded-xl border border-slate-800">
+                        <div class="flex items-center justify-between text-[10px] font-mono text-slate-400 mb-1">
+                            <span>RSSI Empfangspegel (dBm)</span>
+                            <span class="text-emerald-400 font-bold" id="graph-rssi-val">-76 dBm</span>
+                        </div>
+                        <div class="h-14">
+                            <canvas id="chartSelectedRssi"></canvas>
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-900/80 p-2 rounded-xl border border-slate-800">
+                        <div class="flex items-center justify-between text-[10px] font-mono text-slate-400 mb-1">
+                            <span>Zustellquote (%)</span>
+                            <span class="text-cyan-400 font-bold" id="graph-delivery-val">99.2%</span>
+                        </div>
+                        <div class="h-14">
+                            <canvas id="chartSelectedDelivery"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+    </div>
+
+    <script src="rssi_neighbors.js"></script>
+    <script src="app.js"></script>
+
+</body>
+</html>
