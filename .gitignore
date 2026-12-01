@@ -1,6 +1,7 @@
 # Lokale Entwicklungsumgebungen und Editoren
 .codex/
 .codex-tmp/
+AGENTS.md
 .vscode/
 .idea/
 

@@ -1,0 +1,27 @@
+classDiagram
+  class firmware {
+  }
+  class app {
+  }
+  class espnow_link {
+  }
+  class led {
+  }
+  class link_quality {
+  }
+  class main {
+  }
+  class node {
+  }
+  class protocol {
+  }
+  class serial_commands {
+  }
+  app --> led
+  link_quality --> protocol
+  main --> app
+  main --> espnow_link
+  main --> led
+  main --> link_quality
+  main --> node
+  main --> serial_commands

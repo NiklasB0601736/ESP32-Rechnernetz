@@ -1,0 +1,49 @@
+@startuml classes_esp_firmware
+!pragma layout smetana
+set namespaceSeparator none
+class "EspNode" as firmware_node_EspNode {
+  application
+  node_id
+  run()
+}
+class "EspNowLink" as firmware_espnow_link_EspNowLink {
+  channel : int
+  peer_mac : bytes
+  tx_power_dbm : NoneType
+  receive(timeout_ms)
+  send(message)
+  start()
+  stats()
+}
+class "Led" as firmware_led_Led {
+  active_low : bool
+  pin_number
+  off()
+  on()
+  toggle()
+}
+class "LedBlinker" as firmware_app_LedBlinker {
+  interval_seconds : float
+  led
+  run()
+}
+class "LinkQualityProbe" as firmware_link_quality_LinkQualityProbe {
+  link
+  node_id
+  peer_id
+  role
+  measure(command)
+  run()
+  start()
+}
+class "SerialCommands" as firmware_serial_commands_SerialCommands {
+  probe
+  run()
+}
+firmware_node_EspNode *-- firmware_app_LedBlinker : application
+firmware_node_EspNode *-- firmware_link_quality_LinkQualityProbe : application
+firmware_node_EspNode *-- firmware_serial_commands_SerialCommands : application
+firmware_app_LedBlinker *-- firmware_led_Led : led
+firmware_serial_commands_SerialCommands *-- firmware_link_quality_LinkQualityProbe : probe
+firmware_link_quality_LinkQualityProbe *-- firmware_espnow_link_EspNowLink : link
+@enduml

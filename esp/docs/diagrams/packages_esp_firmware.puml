@@ -1,0 +1,30 @@
+@startuml packages_esp_firmware
+!pragma layout smetana
+set namespaceSeparator none
+package "firmware" as firmware {
+}
+package "firmware.app" as firmware_app {
+}
+package "firmware.espnow_link" as firmware_espnow_link {
+}
+package "firmware.led" as firmware_led {
+}
+package "firmware.link_quality" as firmware_link_quality {
+}
+package "firmware.main" as firmware_main {
+}
+package "firmware.node" as firmware_node {
+}
+package "firmware.protocol" as firmware_protocol {
+}
+package "firmware.serial_commands" as firmware_serial_commands {
+}
+firmware_app --> firmware_led
+firmware_link_quality --> firmware_protocol
+firmware_main --> firmware_app
+firmware_main --> firmware_espnow_link
+firmware_main --> firmware_led
+firmware_main --> firmware_link_quality
+firmware_main --> firmware_node
+firmware_main --> firmware_serial_commands
+@enduml
