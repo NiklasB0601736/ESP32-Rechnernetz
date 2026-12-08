@@ -49,6 +49,15 @@ class LinkQualityProbe:
             raise ValueError("Measurement parameters must be integers")
         if not 1 <= count <= 10000 or not 64 <= size <= 250 or not 1 <= interval <= 1000 or not 1 <= rtt_count <= 100:
             raise ValueError("Measurement parameters outside allowed range")
+        peer_id = command.get("peer_id")
+        peer_mac = command.get("peer_mac")
+        if (peer_id is None) != (peer_mac is None):
+            raise ValueError("peer_id and peer_mac must be provided together")
+        if peer_id is not None:
+            if not isinstance(peer_id, str) or not 1 <= len(peer_id) <= 24 or not isinstance(peer_mac, str):
+                raise ValueError("Invalid measurement peer")
+            self.link.select_peer(peer_mac)
+            self.peer_id = peer_id
         result = {"v": 1, "type": "measurement", "run_id": run,
                   "source_id": self.node_id, "destination_id": self.peer_id,
                   "channel": self.link.channel, "tx_power_dbm": self.link.tx_power_dbm,

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ESP32 einrichten</title>
+<style>body{font:16px system-ui;max-width:760px;margin:2rem auto;padding:0 1rem;background:#f3f6fa;color:#152439}main{background:white;padding:1.5rem;border-radius:12px}label{display:block;margin:.9rem 0}input,select,button{font:inherit;padding:.45rem;max-width:100%}button{margin:.4rem .3rem .4rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:14rem;overflow:auto;background:#edf2f7;padding:1rem}.row{display:flex;flex-wrap:wrap;gap:1rem}.row label{flex:1;min-width:200px}small{color:#40546c}</style></head>
+<body><main><h1>ESP32 einrichten</h1><p>Schließe ein Board per USB-Datenkabel an. Prüfe es vor jeder Installation.</p>
+<label>USB-Port <select id="port"></select> <button type="button" id="refresh">Ports aktualisieren</button></label>
+<button id="inspect">Board prüfen</button><p id="board">Noch kein Board geprüft.</p>
+<section><h2>MicroPython installieren</h2><p>Die Installation löscht den gesamten Flash-Speicher des gewählten Boards.</p><label>Zum Bestätigen <strong>FLASH</strong> eingeben <input id="confirm" autocomplete="off"></label><button id="flash" disabled>Flash löschen und MicroPython installieren</button></section>
+<section><h2>Board konfigurieren</h2><p>Das aktuelle Messprogramm verwendet pro Board einen direkten Partner.</p>
+<div class="row"><label>Knoten-ID <input id="node" value="node-03" maxlength="24"></label><label>Partner-ID <input id="peer" value="node-01" maxlength="24"></label></div>
+<label>Partner-MAC <input id="mac" value="10:52:1c:69:7d:a8" placeholder="aa:bb:cc:dd:ee:ff"></label>
+<div class="row"><label>Rolle <select id="role"><option value="receiver">Empfänger</option><option value="sender">Sender (USB-Gateway)</option></select></label><label>Anwendung <select id="mode"><option value="link_quality">Funkmessung</option><option value="blink">LED blinken</option></select></label><label>WLAN-Kanal <input id="channel" type="number" min="1" max="13" value="1"></label></div>
+<div class="row"><label>Sendeleistung in dBm (leer = Standard) <input id="power" type="number" min="0" max="20" step="0.25"></label><label>LED GPIO <input id="led-pin" type="number" min="0" max="39" value="2"></label><label>Blinkintervall in Sekunden <input id="blink" type="number" min="0.05" max="60" step="0.05" value="0.5"></label></div>
+<label><input id="active-low" type="checkbox"> LED ist aktiv bei niedrigem Pegel</label>
+<button id="deploy" disabled>Konfiguration und Programm übertragen</button><p><small>Die bestehenden Programme auf dem Board werden beim Übertragen ersetzt.</small></p></section>
+<p id="status" role="status"></p><pre id="details" hidden></pre></main><script src="/setup.js"></script></body></html>

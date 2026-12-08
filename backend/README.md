@@ -29,3 +29,32 @@ Gegenrichtung, Entfernung und reale Routen sind für diesen Versuch unbekannt.
 `set_node`, `set_topology` und die übrigen Simulationsbefehle werden im
 Hardwarebetrieb abgelehnt. Die tatsächliche Firmware spricht das bisherige
 JSON-Messprotokoll, die langfristige CBOR-Netzschnittstelle bleibt offen.
+
+Für den neu geplanten Vier-Geräte-Aufbau wird der bisherige Sender mit MAC
+`10:52:1c:69:7d:a8` als `node-01` und der bisherige Empfänger mit MAC
+`7c:9e:bd:f4:f5:d0` als `node-02` bezeichnet. Diese Neuzuordnung steht in
+`esp/topologies/star_1_sender_3_receivers.json`. Der bestehende Hardwareadapter
+und die bereits aufgespielten Programme verwenden noch die alten IDs. Sie
+müssen bei der Implementierung des neuen Aufbaus gemeinsam angepasst werden.
+Alte Messprotokolle behalten ihre ursprünglichen IDs.
+
+## Boards über das Frontend einrichten
+
+Aus dem Repository mit der ESP-Umgebung starten:
+
+```sh
+esp/.venv/bin/python -m backend --setup
+```
+
+`http://127.0.0.1:8000` öffnen, USB-Port auswählen und das Board prüfen.
+Danach können MicroPython mit expliziter FLASH-Bestätigung installiert oder
+Programm und Board-Konfiguration übertragen werden. Die Einrichtung prüft die
+MAC-Adresse vor jeder Aktion erneut. `board_config.py` wird nur auf dem Board
+angelegt; die gemeinsame Firmware im Repository bleibt für alle Boards gleich.
+
+Die Konfiguration enthält gegenwärtig eine Partner-ID und eine Partner-MAC.
+Das Messprogramm und der Hardwareadapter unterstützen weiterhin nur die
+bestehende direkte Zwei-Geräte-Messung; die Konfiguration zusätzlicher Partner
+und Mehrhop-Kommunikation folgen in den nächsten Ausbauschritten. Einrichtung
+und Hardwaremessung beanspruchen den Port jeweils exklusiv und laufen in
+getrennten Backend-Modi.

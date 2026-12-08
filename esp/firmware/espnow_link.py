@@ -41,6 +41,21 @@ class EspNowLink:
     def send(self, message):
         return self._espnow.send(self.peer_mac, message, False)
 
+    def select_peer(self, mac):
+        """Change the single active measurement peer between rounds."""
+        address = mac_from_hex(mac) if isinstance(mac, str) else mac
+        if len(address) != espnow.ADDR_LEN:
+            raise ValueError("Peer MAC must be exactly six bytes")
+        if address == self.peer_mac:
+            return
+        self._espnow.add_peer(address, channel=self.channel)
+        try:
+            self._espnow.del_peer(self.peer_mac)
+        except OSError:
+            self._espnow.del_peer(address)
+            raise
+        self.peer_mac = address
+
     def receive(self, timeout_ms=1000):
         mac, message = self._espnow.recv(timeout_ms)
         if mac is None:

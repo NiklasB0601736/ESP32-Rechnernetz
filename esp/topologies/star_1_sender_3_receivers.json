@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "star_1_sender_3_receivers",
+  "description": "Geplanter direkter ESP-NOW-Aufbau mit einem Sender und drei Empfängern",
+  "status": "tested",
+  "channel": 1,
+  "nodes": [
+    {"id": "node-01", "role": "sender", "mac": "10:52:1c:69:7d:a8"},
+    {"id": "node-02", "role": "receiver", "mac": "7c:9e:bd:f4:f5:d0"},
+    {"id": "node-03", "role": "receiver", "mac": "24:6f:28:9e:3e:94"},
+    {"id": "node-04", "role": "receiver", "mac": "24:6f:28:9d:b5:80"}
+  ],
+  "links": [
+    {"source": "node-01", "destination": "node-02"},
+    {"source": "node-01", "destination": "node-03"},
+    {"source": "node-01", "destination": "node-04"}
+  ]
+}

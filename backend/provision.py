@@ -1,0 +1,161 @@
+"""Local USB provisioning of ESP32 boards for the current two-node firmware."""
+
+import base64
+import json
+import math
+from pathlib import Path
+import re
+import sys
+import threading
+import time
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+FIRMWARE = ROOT / 'esp' / 'firmware'
+MAC_PATTERN = re.compile(r'^([0-9a-f]{2}:){5}[0-9a-f]{2}$')
+ID_PATTERN = re.compile(r'^[A-Za-z0-9_-]{1,24}$')
+
+
+class Provisioner:
+    def __init__(self):
+        self.lock = threading.Lock()
+
+    def ports(self):
+        from serial.tools import list_ports
+        return [{'port': p.device, 'description': p.description, 'serial_number': p.serial_number}
+                for p in list_ports.comports()]
+
+    def _port(self, value):
+        if not isinstance(value, str) or value not in {p['port'] for p in self.ports()}:
+            raise ValueError('Port ist nicht angeschlossen')
+        return value
+
+    def _inspect(self, port):
+        proc = subprocess.run([sys.executable, '-m', 'esptool', '--chip', 'esp32', '--port', port,
+                               'flash-id'], capture_output=True, text=True, timeout=45)
+        output = proc.stdout + proc.stderr
+        match = re.search(r'MAC:\s*([0-9a-fA-F:]{17})', output)
+        size = re.search(r'Detected flash size:\s*(\d+)MB', output)
+        if proc.returncode or not match or not size:
+            raise ValueError('Board-Erkennung fehlgeschlagen: ' + output[-1200:])
+        return {'port': port, 'mac': match.group(1).lower(), 'flash_mb': int(size.group(1)),
+                'details': output[-2000:]}
+
+    def inspect(self, data):
+        with self.lock:
+            return self._inspect(self._port(data.get('port')))
+
+    def flash(self, data):
+        if data.get('confirm') != 'FLASH':
+            raise ValueError('Zum Löschen des Flash-Speichers FLASH bestätigen')
+        with self.lock:
+            port = self._port(data.get('port'))
+            board = self._inspect(port)
+            if board['mac'] != data.get('mac'):
+                raise ValueError('Board am Port hat sich geändert. Erneut prüfen.')
+            if board['flash_mb'] < 4:
+                raise ValueError('ESP32_GENERIC benötigt mindestens 4 MB Flash')
+            proc = subprocess.run([sys.executable, str(ROOT / 'esp/scripts/flash.py'), '--port', port],
+                                  input='FLASH\n', capture_output=True, text=True, timeout=180)
+            if proc.returncode:
+                raise ValueError('Flashen fehlgeschlagen: ' + (proc.stdout + proc.stderr)[-2000:])
+            return {'message': 'MicroPython installiert', 'details': (proc.stdout + proc.stderr)[-2500:]}
+
+    def deploy(self, data):
+        values = {key: data.get(key) for key in ('node_id', 'peer_id', 'peer_mac', 'role', 'mode', 'channel')}
+        if not all(isinstance(values[k], str) and ID_PATTERN.fullmatch(values[k]) for k in ('node_id', 'peer_id')):
+            raise ValueError('Knoten-IDs dürfen 1–24 Buchstaben, Ziffern, _ oder - enthalten')
+        if values['node_id'] == values['peer_id']:
+            raise ValueError('Knoten-ID und Partner-ID müssen verschieden sein')
+        if not isinstance(values['peer_mac'], str) or not MAC_PATTERN.fullmatch(values['peer_mac'].lower()):
+            raise ValueError('Ungültige Partner-MAC')
+        if values['role'] not in ('sender', 'receiver') or values['mode'] not in ('blink', 'link_quality'):
+            raise ValueError('Ungültige Rolle oder Anwendung')
+        if type(values['channel']) is not int or not 1 <= values['channel'] <= 13:
+            raise ValueError('Kanal muss zwischen 1 und 13 liegen')
+        tx_power = data.get('tx_power_dbm')
+        if tx_power is not None and (isinstance(tx_power, bool) or not isinstance(tx_power, (int, float)) or not math.isfinite(tx_power) or not 0 <= tx_power <= 20):
+            raise ValueError('Sendeleistung muss zwischen 0 und 20 dBm liegen oder leer sein')
+        led_pin = data.get('led_pin')
+        active_low = data.get('led_active_low')
+        blink_seconds = data.get('blink_seconds')
+        if type(led_pin) is not int or not 0 <= led_pin <= 39 or type(active_low) is not bool:
+            raise ValueError('Ungültige LED-Einstellung')
+        if isinstance(blink_seconds, bool) or not isinstance(blink_seconds, (int, float)) or not math.isfinite(blink_seconds) or not .05 <= blink_seconds <= 60:
+            raise ValueError('Blinkintervall muss zwischen 0,05 und 60 Sekunden liegen')
+        from serial import Serial
+        with self.lock:
+            portname = self._port(data.get('port'))
+            board = self._inspect(portname)
+            if board['mac'] != data.get('mac'):
+                raise ValueError('Board am Port hat sich geändert. Erneut prüfen.')
+            if board['mac'] == values['peer_mac'].lower():
+                raise ValueError('Die Partner-MAC entspricht diesem Board')
+            config = ('# Generated by ESP32-Netzlabor\n'
+                      f'NODE_ID = {values["node_id"]!r}\nPEER_ID = {values["peer_id"]!r}\n'
+                      f'PEER_MAC = {values["peer_mac"].lower()!r}\nAPP_MODE = {values["mode"]!r}\n'
+                      f'PROBE_ROLE = {values["role"]!r}\nWIFI_CHANNEL = {values["channel"]}\n'
+                      f'TX_POWER_DBM = {tx_power!r}\nLED_PIN = {led_pin}\n'
+                      f'LED_ACTIVE_LOW = {active_low!r}\nBLINK_SECONDS = {blink_seconds!r}\n').encode()
+            port = Serial(port=None, baudrate=115200, timeout=.15, write_timeout=3)
+            port.dtr = port.rts = False
+            port.port = portname
+            port.open()
+            def prompt():
+                out = bytearray()
+                deadline = time.monotonic() + 6
+                while time.monotonic() < deadline:
+                    out.extend(port.read(512))
+                    if out.endswith(b'>>> '):
+                        return bytes(out)
+                raise ValueError('MicroPython-REPL nicht erreichbar: ' + repr(bytes(out)[-300:]))
+            def command(value):
+                port.write(value.encode('ascii') + b'\r')
+                answer = prompt()
+                if b'Traceback' in answer or b'Error' in answer:
+                    raise ValueError('REPL-Fehler: ' + answer.decode(errors='replace')[-600:])
+                return answer
+            try:
+                time.sleep(.5)
+                port.reset_input_buffer()
+                port.write(b'\r\x03\x03\x02\r')
+                try:
+                    prompt()
+                except ValueError:
+                    port.rts = True
+                    time.sleep(.15)
+                    port.rts = False
+                    time.sleep(1)
+                    port.read(1024)
+                    port.write(b'\x03\x03\x02\r')
+                    prompt()
+                command('import ubinascii, os')
+                files = [(p.name, p.read_bytes()) for p in sorted(FIRMWARE.glob('*.py')) if p.name not in ('__init__.py', 'board_config.py', 'main.py')]
+                files += [('board_config.py', config), ('main.py', (FIRMWARE / 'main.py').read_bytes())]
+                for name, content in files:
+                    temporary = name + '.upload'
+                    command('f=open(%r,"wb")' % temporary)
+                    for i in range(0, len(content), 150):
+                        chunk = content[i:i + 150]
+                        answer = command("print(f.write(ubinascii.a2b_base64('%s')))" % base64.b64encode(chunk).decode())
+                        if b'\r\n' + str(len(chunk)).encode() + b'\r\n' not in answer:
+                            raise ValueError('Unvollständiges Schreiben von ' + name)
+                    answer = command('f.close(); print(os.stat(%r)[6])' % temporary)
+                    if b'\r\n' + str(len(content)).encode() + b'\r\n' not in answer:
+                        raise ValueError('Falsche Dateigröße bei ' + name)
+                for name, _ in files:
+                    command('os.rename(%r,%r)' % (name + '.upload', name))
+                port.write(b'\x04')
+                expected = ('Starting ESP32 node:' if values['mode'] == 'blink' else
+                            'Receiver ready:' if values['role'] == 'receiver' else '"type": "ready"')
+                output = ''
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline and expected not in output and 'Traceback' not in output:
+                    output += port.read(512).decode(errors='replace')
+                if 'Traceback' in output:
+                    raise ValueError('Start fehlgeschlagen: ' + output[-1000:])
+                if expected not in output:
+                    return {'message': 'Übertragen, Start nicht bestätigt. Serielle Ausgabe prüfen.', 'details': output}
+                return {'message': 'Konfiguration übertragen und Start bestätigt', 'details': output}
+            finally:
+                port.close()

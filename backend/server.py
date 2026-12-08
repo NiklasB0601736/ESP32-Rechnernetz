@@ -10,6 +10,7 @@ import mimetypes
 from pathlib import Path
 import threading
 import time
+import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
@@ -149,12 +150,17 @@ def make_server(host='127.0.0.1',port=8000,service=None):
 
         def do_GET(self):
             path = unquote(urlsplit(self.path).path)
+            if path == '/api/ports' and hasattr(service, 'provisioner'):
+                try:
+                    return self._respond(200, {'ports': service.provisioner.ports()})
+                except ImportError:
+                    return self._respond(500, {'error': 'pyserial fehlt'})
             if path == '/api/state': return self._respond(200,service.snapshot())
             if path == '/api/health':
                 state = service.snapshot()
                 return self._respond(200,{'ok':True,'simulated':state['simulated'],'devices':len(state['nodes'])})
             if path.startswith('/api/'): return self._respond(404,{'error':'Unbekannte API'})
-            homepage = 'index.html' if isinstance(service, SimulationService) else 'hardware.html'
+            homepage = 'setup.html' if hasattr(service, 'provisioner') else ('index.html' if isinstance(service, SimulationService) else 'hardware.html')
             target = (FRONTEND/(path.lstrip('/') or homepage)).resolve()
             if not target.is_relative_to(FRONTEND.resolve()) or not target.is_file(): return self._respond(404,{'error':'Datei nicht gefunden'})
             content_type = mimetypes.guess_type(str(target))[0] or 'application/octet-stream'
@@ -162,13 +168,27 @@ def make_server(host='127.0.0.1',port=8000,service=None):
             self._respond(200,target.read_bytes(),content_type)
 
         def do_POST(self):
-            if urlsplit(self.path).path != '/api/commands': return self._respond(404,{'error':'Unbekannte API'})
+            path = urlsplit(self.path).path
+            if path != '/api/commands' and not (path.startswith('/api/setup/') and hasattr(service, 'provisioner')):
+                return self._respond(404,{'error':'Unbekannte API'})
             try:
+                if path.startswith('/api/setup/'):
+                    origin = self.headers.get('Origin')
+                    expected_host = f'127.0.0.1:{self.server.server_port}'
+                    if self.headers.get('Host') != expected_host or origin != f'http://{expected_host}':
+                        raise ValueError('Einrichtung nur über dieselbe lokale Oberfläche erlaubt')
                 length = int(self.headers.get('Content-Length','0'))
                 if not 0 < length <= 16384: raise ValueError('Ungültige Nachrichtenlänge')
                 data = json.loads(self.rfile.read(length),parse_constant=lambda value: (_ for _ in ()).throw(ValueError('Nicht endliche Zahl')))
-                self._respond(200,service.command(data))
-            except (ValueError,TypeError,UnicodeDecodeError) as error:
+                if path.startswith('/api/setup/'):
+                    if not isinstance(data, dict): raise ValueError('JSON-Objekt erwartet')
+                    action = path.removeprefix('/api/setup/')
+                    if action not in ('inspect', 'flash', 'deploy'): raise ValueError('Unbekannte Aktion')
+                    result = getattr(service.provisioner, action)(data)
+                else:
+                    result = service.command(data)
+                self._respond(200,result)
+            except (ValueError,TypeError,UnicodeDecodeError,OSError,subprocess.TimeoutExpired) as error:
                 self._respond(400,{'accepted':False,'error':str(error)})
 
     server = ThreadingHTTPServer((host,port),Handler)
@@ -183,9 +203,16 @@ def main():
     parser.add_argument('--port',type=int,default=8000)
     parser.add_argument('--seed',type=int,default=7)
     parser.add_argument('--hardware-port', help='Serieller Port des ESP-Gateways; aktiviert Hardwarebetrieb')
+    parser.add_argument('--setup', action='store_true', help='Lokale Board-Einrichtung öffnen')
     parser.add_argument('--measurement-output',default='esp/measurements/backend.jsonl')
     args = parser.parse_args()
-    if args.hardware_port:
+    if args.setup and (args.hardware_port or args.host != '127.0.0.1'):
+        parser.error('--setup benötigt localhost und darf nicht mit --hardware-port kombiniert werden')
+    if args.setup:
+        from .provision import Provisioner
+        service = SimulationService(args.seed)
+        service.provisioner = Provisioner()
+    elif args.hardware_port:
         from .hardware import HardwareService
         service = HardwareService(args.hardware_port, args.measurement_output)
     else:
